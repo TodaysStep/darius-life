@@ -23,7 +23,8 @@
     .button:hover,.button:focus-visible{background:var(--wine);color:var(--paper);outline:2px solid transparent;outline-offset:4px}
     .note{font-size:14px;line-height:1.7;color:var(--muted);margin-top:22px;max-width:520px}
     footer{margin-top:80px;font:11px/1.6 "Courier New",monospace;letter-spacing:.08em;color:var(--muted)}
-    @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+    @media(prefers-reduced-motion:reduce){*{transition:none!important}
+    }
   </style>
 </head>
 <body>
@@ -36,9 +37,9 @@
       <p>Life takes us in different directions. We collect stories, make memories, and find ourselves in places we never expected.</p>
       <p>Every once in a while, it’s worth finding our way back to each other. No big agenda. No complicated plans. Just old friends, good conversation, and the opportunity to make some new memories.</p>
     </div>
-    <section class="invitation" aria-label="Get in touch">
-      <a class="button" href="mailto:michael@smallstep.ventures?subject=Let%E2%80%99s%20get%20together">LET’S GET TOGETHER</a>
-      <p class="note">Have someone in mind, a story to share, or an idea for when and where? Send a hello. The planning conversation starts there.</p>
+    <section class="invitation" id="hello" aria-label="Get together">
+      <a class="button" href="#hello">LET’S GET TOGETHER</a>
+      <p class="note">Have someone in mind, a story to share, or an idea for when and where? Start with a hello and bring the people together.</p>
     </section>
     <footer>OLD FRIENDS · NEW MEMORIES</footer>
   </main>
