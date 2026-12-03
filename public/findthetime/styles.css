@@ -1,3 +1,17 @@
+@font-face {
+  font-family: "Courier Prime";
+  src: url("/assets/fonts/courier-prime/CourierPrime-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Courier Prime";
+  src: url("/assets/fonts/courier-prime/CourierPrime-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
 :root {
   color-scheme: light;
   --paper: #f5efe3;
@@ -24,15 +38,15 @@ main {
   padding: clamp(68px, 14vh, 150px) 0 72px;
 }
 .eyebrow {
-  font: 11px/1.5 "Courier New", monospace;
+  font: 11px/1.5 "Courier Prime", "Courier New", monospace;
   letter-spacing: .22em;
   text-transform: uppercase;
   color: var(--wine);
 }
 h1 {
-  font: clamp(38px, 8vw, 72px)/.98 "Courier New", monospace;
+  font: clamp(38px, 8vw, 72px)/.98 "Courier Prime", "Courier New", monospace;
   letter-spacing: -.075em;
-  font-weight: 400;
+  font-weight: 700;
   margin: 24px 0 18px;
   max-width: 650px;
 }
@@ -52,7 +66,7 @@ h1 {
   border: 1px solid var(--wine);
   color: var(--wine);
   text-decoration: none;
-  font: 13px/1.2 "Courier New", monospace;
+  font: 13px/1.2 "Courier Prime", "Courier New", monospace;
   letter-spacing: .13em;
   transition: background .18s, color .18s;
 }
@@ -64,7 +78,7 @@ h1 {
 }
 .button:focus-visible { outline: 2px solid var(--wine); }
 .note { font-size: 14px; line-height: 1.7; color: var(--muted); margin-top: 22px; max-width: 520px; }
-footer { margin-top: 80px; font: 11px/1.6 "Courier New", monospace; letter-spacing: .08em; color: var(--muted); }
+footer { margin-top: 80px; font: 11px/1.6 "Courier Prime", "Courier New", monospace; letter-spacing: .08em; color: var(--muted); }
 @media (max-width: 520px) {
   main { width: min(100% - 32px, 720px); padding-top: 64px; }
   h1 { letter-spacing: -.065em; }
