@@ -312,17 +312,24 @@ async function api(req,env,url) {
       if(!(await rateLimit(env,req,"participant-response",12))) return bad("Too many updates. Please wait before trying again.",429);
       const b=await body(req);if(!b)return bad("Please check your response.");
       const status=["interested","maybe","not_interested"].includes(b.status)?b.status:null;
-      const avail=Array.isArray(b.availability)?b.availability.slice(0,24):[];
+      let avail=Array.isArray(b.availability)?b.availability.slice(0,24):Object.keys(b||{}).filter(k=>/^date_\d+$/.test(k)).map(k=>{const n=k.slice(5);return{date:b[k],start_time:b["start_time_"+n],end_time:b["end_time_"+n],availability:b["availability_"+n]}}).slice(0,24);
       if(!status||avail.some(a=>!validDate(a.date)||!validTime(a.start_time)||!validTime(a.end_time)||a.end_time<=a.start_time||!["available","maybe","unavailable"].includes(a.availability)))return bad("Please check your RSVP and availability.");
+      if(status==="not_interested")avail=avail.map(a=>({...a,availability:"unavailable"}));
+      if(b.name)await env.DB.prepare("UPDATE participants SET name=? WHERE id=?").bind(clean(b.name,100),participant.id).run();
       if(status==="interested"&&!avail.length)return bad("Please mark at least one date before sending an interested response.");
       if(new Set(avail.map(a=>a.date)).size!==avail.length)return bad("Choose one availability response per proposed date.");
       const allowed=await env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=?").bind(participant.reunion_id).all();
       if(avail.some(a=>{const o=allowed.results.find(x=>x.date===a.date);return !o||a.start_time<o.start_time||a.end_time>o.end_time}))return bad("Availability must stay within the proposed date and time windows.");
-      const suggestions=Array.isArray(b.place_suggestions)?b.place_suggestions.map(x=>clean(x,120)).filter(Boolean).slice(0,8):[];
+      const suggestions=Array.isArray(b.place_suggestions)?b.place_suggestions.map(x=>clean(x,120)).filter(Boolean).slice(0,8):clean(b.place_suggestions,1000).split(/\n|,/).map(x=>clean(x,120)).filter(Boolean).slice(0,8);
       const stamp=now(),old=await env.DB.prepare("SELECT id FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1").bind(participant.id).first(),rid=id();
       await env.DB.prepare("INSERT INTO responses(id,reunion_id,participant_id,status,place_suggestions,note,received_at,supersedes_id) VALUES(?,?,?,?,?,?,?,?)").bind(rid,participant.reunion_id,participant.id,status,JSON.stringify(suggestions),clean(b.note,1000),stamp,old?.id||null).run();
       for(const a of avail)await env.DB.prepare("INSERT INTO availability(id,response_id,participant_id,date,start_time,end_time,timezone,availability) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,participant.id,a.date,a.start_time,a.end_time,participant.timezone,a.availability).run();
       await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),participant.reunion_id,"participant",participant.id,"response_received",JSON.stringify(b),null,stamp).run();
+      if((req.headers.get("content-type")||"").includes("application/x-www-form-urlencoded")){
+        const safe=s=>String(s).replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
+        const link=new URL(BASE+"/join/"+secret,url.origin).toString();
+        return new Response("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Your response is updated</title><body style=\"font:18px Georgia;max-width:620px;margin:12vh auto;padding:24px;background:#f5eee2;color:#302823\"><h1>Your response is updated.</h1><p>Use this same private link whenever you need to change it again:</p><p><a href=\""+safe(link)+"\">RETURN TO YOUR RESPONSE</a></p></body></html>",{status:200,headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","content-security-policy":"default-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}});
+      }
       return json({ok:true,received_at:stamp});
     }
   }
