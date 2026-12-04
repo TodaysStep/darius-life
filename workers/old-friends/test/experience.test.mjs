@@ -335,3 +335,32 @@ test("the receptionist refuses further AI work after the daily request budget is
   assert.equal(response.status, 429);
   assert.equal(modelCalls, 0);
 });
+
+test("duplicate correspondence is recognized without creating a second record", async () => {
+  const reunionId = "a0000000-0000-4000-8000-000000000001";
+  const DB = fakeDb({ session: { reunion_id: reunionId }, existingMessage: { id: "existing-message" } });
+  const response = await worker.fetch(new Request("https://example.test/findtime/api/reunions/" + reunionId + "/correspondence", {
+    method: "POST",
+    headers: { "content-type": "application/json", "origin": "https://example.test", "cookie": "ofnm_session=test-session" },
+    body: JSON.stringify({ sender_email: "guest@example.com", subject: "Reunion", original_body: "I can make Friday." })
+  }), { DB });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).duplicate, true);
+  assert.ok(!DB.statements.some(x => x.sql.includes("INSERT INTO correspondence_messages")));
+});
+
+test("a returning guest response appends a correction that supersedes the prior response", async () => {
+  const publicToken = "f".repeat(64);
+  const reunion = { id: "reunion-4", title: "Synthetic reunion", description: "", timezone: "America/Los_Angeles", location: "", status: "planning" };
+  const participant = { id: "guest-4", name: "Returning Guest", email: "returning@example.com" };
+  const prior = { id: "prior-response" };
+  const DB = fakeDb({ reunion, participant, prior });
+  const response = await worker.fetch(new Request("https://example.test/findtime/api/public/" + publicToken + "/respond", {
+    method: "POST",
+    headers: { "content-type": "application/json", "origin": "https://example.test" },
+    body: JSON.stringify({ name: "Returning Guest", email: "returning@example.com", status: "interested", availability: [{ date: "2027-01-10", start_time: "18:00", end_time: "20:00", availability: "available" }] })
+  }), { DB });
+  assert.equal(response.status, 201);
+  const responseInsert = DB.statements.find(x => x.sql.includes("INSERT INTO responses"));
+  assert.equal(responseInsert.args[7], "prior-response");
+});
