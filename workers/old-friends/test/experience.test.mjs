@@ -17,7 +17,7 @@ test("the production route serves the mobile application and its same-origin scr
   const scriptResponse = await worker.fetch(new Request("https://example.test/findtime/app.js"), {});
   assert.equal(scriptResponse.status, 200);
   const script = await scriptResponse.text();
-  for (const phrase of ["Start a reunion", "CREATE THE GATHERING", "ADD A PERSON", "SEND MY RESPONSE", "CONFIRM THE GATHERING", "Your shared guest link", "Your email", "No account is needed", "OPEN EMAIL DRAFT", "not verified"]) assert.ok(script.includes(phrase), phrase);
+  for (const phrase of ["Start a reunion", "CREATE THE GATHERING", "ADD A PERSON", "SEND MY RESPONSE", "CONFIRM THE GATHERING", "Your shared guest link", "Your email", "No account is needed", "OPEN EMAIL DRAFT", "not verified", "Correspondence &amp; receptionist desk", "RECORD ORIGINAL MESSAGE", "SAVE INTERPRETATION FOR REVIEW", "APPROVE &amp; APPLY RESPONSE"]) assert.ok(script.includes(phrase), phrase);
   assert.doesNotThrow(() => new Function(script), "same-origin application script parses");
 });
 
