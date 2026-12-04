@@ -1,0 +1,10 @@
+name = "old-friends-new-memories"
+main = "src/index.js"
+compatibility_date = "2026-12-03"
+workers_dev = true
+preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "old-friends-new-memories"
+database_id = "c67d3610-77ea-437a-b924-fa6065210c09"
