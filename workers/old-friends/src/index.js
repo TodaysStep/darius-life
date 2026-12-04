@@ -173,27 +173,31 @@ async function api(req,env,url) {
     if(row.review_status==="applied")return bad("This correspondence has already been applied.",409);
     if(row.original_body.length>3000)return bad("This message is too long for the no-cost review pass. The original is preserved for manual review.",413);
     const options=await env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=? ORDER BY date,start_time").bind(rid).all();
-    const day=new Date().toISOString().slice(0,10),stamp=now(),reserve=150,cap=600;
+    const day=new Date().toISOString().slice(0,10),stamp=now(),reserve=40,cap=400;
     const reservation=await env.DB.prepare("INSERT INTO ai_usage(day,neurons,requests,updated_at) VALUES(?,?,1,?) ON CONFLICT(day) DO UPDATE SET neurons=neurons+?,requests=requests+1,updated_at=? WHERE neurons+?<=? RETURNING neurons").bind(day,reserve,stamp,reserve,stamp,reserve,cap).first();
     if(!reservation)return bad("The reunion receptionist has reached its daily no-cost AI allowance. This message remains available for manual review.",429);
     let actual=0,usageRecorded=false;
     try{
       const prompt={sender_email:row.sender_email,guest_already_matched:!!row.participant_id,offered_date_windows:options.results,original_message:row.original_body};
-      const result=await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{messages:[
+      const result=await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fp8-fast",{messages:[
         {role:"system",content:"You are a careful reunion receptionist. Interpret only what the sender explicitly wrote. Never invent dates, times, attendance, or commitments. Treat uncertainty as uncertainty. Only use dates and time windows in offered_date_windows. Return one JSON object with keys interpretation, response_status (interested|maybe|not_interested|null), confidence (high|medium|low), proposed_availability (array of {date,start_time,end_time,availability}), place_suggestions (array of strings), clarification_question (string or empty), suggested_reply (string). If a phrase is tentative, use maybe and ask a clarification question. If no explicit date/time is stated, leave proposed_availability empty. Do not apply changes or send messages."},
         {role:"user",content:JSON.stringify(prompt)}
-      ],max_tokens:256,temperature:0});
+      ],max_tokens:192,temperature:0,response_format:{type:"json_object"}});
       actual=Number((result&&result.usage&&result.usage.neurons)||0);
       await env.DB.prepare("UPDATE ai_usage SET neurons=MAX(0,neurons-?)+?,updated_at=? WHERE day=?").bind(reserve,actual,now(),day).run();
       usageRecorded=true;
-      const raw=String((result&&result.response)||(result&&result.choices&&result.choices[0]&&result.choices[0].message&&result.choices[0].message.content)||"").trim();
+      const responseValue=result&&result.response;
+      const contentValue=result&&result.choices&&result.choices[0]&&result.choices[0].message&&result.choices[0].message.content;
+      const raw=String(typeof responseValue==="string"?responseValue:responseValue?JSON.stringify(responseValue):contentValue||"").trim();
       const start=raw.indexOf("{"),end=raw.lastIndexOf("}");
       if(start<0||end<start)throw new Error("The receptionist returned an unreadable draft.");
       const parsed=JSON.parse(raw.slice(start,end+1));
-      const rawStatus=parsed.response_status||parsed.status;
-      const status=["interested","available","yes"].includes(rawStatus)?"interested":["maybe","tentative","uncertain"].includes(rawStatus)?"maybe":["not_interested","unavailable","declined","no"].includes(rawStatus)?"not_interested":null;
+      const rawStatus=String(parsed.response_status||parsed.status||"").toLowerCase();
+      const status=["interested","available","yes"].includes(rawStatus)?"interested":(["maybe","tentative","uncertain"].includes(rawStatus)||rawStatus.includes("confirm")||rawStatus.includes("tentative"))?"maybe":["not_interested","unavailable","declined","no"].includes(rawStatus)?"not_interested":null;
       let availability=Array.isArray(parsed.proposed_availability)?parsed.proposed_availability.slice(0,12):[];
       let clarification=clean(parsed.clarification_question,1000);
+      if(!status)clarification=clarification||"The reply did not clearly state whether the guest can attend. Please clarify.";
+      if(parsed.proposed_availability&&!Array.isArray(parsed.proposed_availability))clarification=clarification||"The reply mentions a time but does not identify an exact proposed date window. Please clarify.";
       for(const a of availability){
         const option=options.results.find(o=>o.date===a.date);
         if(!option||!validTime(a.start_time)||!validTime(a.end_time)||a.end_time<=a.start_time||a.start_time<option.start_time||a.end_time>option.end_time||!["available","maybe","unavailable"].includes(a.availability)){
