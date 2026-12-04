@@ -174,7 +174,7 @@ async function api(req,env,url) {
     if(row.original_body.length>3000)return bad("This message is too long for the no-cost review pass. The original is preserved for manual review.",413);
     const options=await env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=? ORDER BY date,start_time").bind(rid).all();
     const day=new Date().toISOString().slice(0,10),stamp=now(),reserve=40,cap=400;
-    const reservation=await env.DB.prepare("INSERT INTO ai_usage(day,neurons,requests,updated_at) VALUES(?,?,1,?) ON CONFLICT(day) DO UPDATE SET neurons=neurons+?,requests=requests+1,updated_at=? WHERE neurons+?<=? RETURNING neurons").bind(day,reserve,stamp,reserve,stamp,reserve,cap).first();
+    const reservation=await env.DB.prepare("INSERT INTO ai_usage(day,neurons,requests,updated_at) VALUES(?,?,1,?) ON CONFLICT(day) DO UPDATE SET neurons=neurons+?,requests=requests+1,updated_at=? WHERE neurons+?<=? AND requests<10 RETURNING neurons").bind(day,reserve,stamp,reserve,stamp,reserve,cap).first();
     if(!reservation)return bad("The reunion receptionist has reached its daily no-cost AI allowance. This message remains available for manual review.",429);
     let actual=0,usageRecorded=false;
     try{
