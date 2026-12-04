@@ -173,10 +173,10 @@ test("a guest who declines is never counted as available", async () => {
 });
 
 test("correspondence keeps the original message separate from interpretation and requires approval to apply", async () => {
-  const session = { reunion_id: "reunion-1" };
-  const reunion = { id: "reunion-1", timezone: "America/Los_Angeles" };
+  const session = { reunion_id: "a0000000-0000-4000-8000-000000000001" };
+  const reunion = { id: "a0000000-0000-4000-8000-000000000001", timezone: "America/Los_Angeles" };
   const correspondence = {
-    id: "message-1",
+    id: "b0000000-0000-4000-8000-000000000002",
     review_status: "ready_for_review",
     clarification_question: null,
     proposed_status: "interested",
@@ -189,23 +189,23 @@ test("correspondence keeps the original message separate from interpretation and
   const DB = fakeDb({ session, reunion, correspondence });
   const env = { DB };
   const headers = { "content-type": "application/json", "origin": "https://example.test", "cookie": "ofnm_session=test-session" };
-  const record = await worker.fetch(new Request("https://example.test/findtime/api/reunions/reunion-1/correspondence", {
+  const record = await worker.fetch(new Request("https://example.test/findtime/api/reunions/a0000000-0000-4000-8000-000000000001/correspondence", {
     method: "POST", headers,
     body: JSON.stringify({ sender_name: "Test Guest", sender_email: "test-guest@example.com", subject: "Reunion", original_body: "I can make Friday from six until eight." })
   }), env);
   assert.equal(record.status, 201);
   assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO correspondence_messages")));
-  const interpreted = await worker.fetch(new Request("https://example.test/findtime/api/reunions/reunion-1/correspondence/message-1/interpret", {
+  const interpreted = await worker.fetch(new Request("https://example.test/findtime/api/reunions/a0000000-0000-4000-8000-000000000001/correspondence/b0000000-0000-4000-8000-000000000002/interpret", {
     method: "POST", headers,
     body: JSON.stringify({ interpretation: "The guest is available from 6 to 8.", proposed_status: "interested", proposed_availability: [{ date: "2027-01-10", start_time: "18:00", end_time: "20:00", availability: "available" }] })
   }), env);
   assert.equal(interpreted.status, 200);
   assert.equal((await interpreted.json()).review_status, "ready_for_review");
-  const blocked = await worker.fetch(new Request("https://example.test/findtime/api/reunions/reunion-1/correspondence/message-1/apply", {
+  const blocked = await worker.fetch(new Request("https://example.test/findtime/api/reunions/a0000000-0000-4000-8000-000000000001/correspondence/b0000000-0000-4000-8000-000000000002/apply", {
     method: "POST", headers, body: JSON.stringify({ approved: false })
   }), env);
   assert.equal(blocked.status, 403);
-  const applied = await worker.fetch(new Request("https://example.test/findtime/api/reunions/reunion-1/correspondence/message-1/apply", {
+  const applied = await worker.fetch(new Request("https://example.test/findtime/api/reunions/a0000000-0000-4000-8000-000000000001/correspondence/b0000000-0000-4000-8000-000000000002/apply", {
     method: "POST", headers, body: JSON.stringify({ approved: true })
   }), env);
   assert.equal(applied.status, 200);
