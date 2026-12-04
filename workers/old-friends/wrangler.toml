@@ -3,7 +3,9 @@ main = "src/index.js"
 compatibility_date = "2026-12-03"
 workers_dev = true
 routes = [
-  { pattern = "darius.life/findtime*", zone_name = "darius.life" }
+  { pattern = "darius.life/findtime", zone_name = "darius.life" },
+  { pattern = "darius.life/findtime/", zone_name = "darius.life" },
+  { pattern = "darius.life/findtime/*", zone_name = "darius.life" }
 ]
 preview_urls = false
 
