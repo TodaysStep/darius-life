@@ -143,3 +143,27 @@ test("a guest can submit a no-account response through the shared link and recei
   assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO availability")));
   assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO audit_events")));
 });
+
+test("a guest who declines is never counted as available", async () => {
+  const publicToken = "c".repeat(64);
+  const reunion = { id: "reunion-2", title: "Synthetic reunion", description: "", timezone: "America/Los_Angeles", location: "", status: "planning" };
+  const DB = fakeDb({ reunion });
+  const env = { DB };
+  const body = new URLSearchParams({
+    name: "Declining Guest",
+    email: "declining-guest@example.com",
+    status: "not_interested",
+    date_0: "2027-01-10",
+    start_time_0: "17:00",
+    end_time_0: "21:00",
+    availability_0: "available"
+  });
+  const response = await worker.fetch(new Request("https://example.test/findtime/api/public/" + publicToken + "/respond", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", "origin": "https://example.test" },
+    body
+  }), env);
+  assert.equal(response.status, 201);
+  const availabilityInsert = DB.statements.find(x => x.sql.includes("INSERT INTO availability"));
+  assert.equal(availabilityInsert.args[7], "unavailable");
+});
