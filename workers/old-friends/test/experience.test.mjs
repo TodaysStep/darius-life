@@ -61,7 +61,7 @@ test("the shared guest link renders a private no-account response form", async (
   assert.ok(!html.includes("other@example.com"));
 });
 
-function fakeDb({reunion = null, participant = null} = {}) {
+function fakeDb({reunion = null, participant = null, session = null, existingMessage = null, correspondence = null} = {}) {
   const statements = [];
   return {
     statements,
@@ -71,7 +71,11 @@ function fakeDb({reunion = null, participant = null} = {}) {
         bind(...args) { this.args = args; return this; },
         async first() {
           if (sql.includes("request_limits")) return { hits: 1 };
+          if (sql.includes("organizer_sessions")) return session;
           if (sql.includes("WHERE public_token")) return reunion;
+          if (sql.includes("FROM reunions WHERE id")) return reunion;
+          if (sql.includes("correspondence_messages") && sql.includes("dedupe_key")) return existingMessage;
+          if (sql.includes("correspondence_messages")) return correspondence;
           if (sql.includes("SELECT id FROM participants")) return participant;
           if (sql.includes("SELECT id FROM responses")) return null;
           return null;
@@ -166,4 +170,45 @@ test("a guest who declines is never counted as available", async () => {
   assert.equal(response.status, 201);
   const availabilityInsert = DB.statements.find(x => x.sql.includes("INSERT INTO availability"));
   assert.equal(availabilityInsert.args[7], "unavailable");
+});
+
+test("correspondence keeps the original message separate from interpretation and requires approval to apply", async () => {
+  const session = { reunion_id: "reunion-1" };
+  const reunion = { id: "reunion-1", timezone: "America/Los_Angeles" };
+  const correspondence = {
+    id: "message-1",
+    review_status: "ready_for_review",
+    clarification_question: null,
+    proposed_status: "interested",
+    participant_id: "participant-1",
+    proposed_availability: JSON.stringify([{ date: "2027-01-10", start_time: "18:00", end_time: "20:00", availability: "available" }]),
+    proposed_place_suggestions: "[]",
+    sender_email: "test-guest@example.com",
+    interpretation: "The guest is available from 6 to 8."
+  };
+  const DB = fakeDb({ session, reunion, correspondence });
+  const env = { DB };
+  const headers = { "content-type": "application/json", "origin": "https://example.test", "cookie": "ofnm_session=test-session" };
+  const record = await worker.fetch(new Request("https://example.test/findtime/api/reunions/reunion-1/correspondence", {
+    method: "POST", headers,
+    body: JSON.stringify({ sender_name: "Test Guest", sender_email: "test-guest@example.com", subject: "Reunion", original_body: "I can make Friday from six until eight." })
+  }), env);
+  assert.equal(record.status, 201);
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO correspondence_messages")));
+  const interpreted = await worker.fetch(new Request("https://example.test/findtime/api/reunions/reunion-1/correspondence/message-1/interpret", {
+    method: "POST", headers,
+    body: JSON.stringify({ interpretation: "The guest is available from 6 to 8.", proposed_status: "interested", proposed_availability: [{ date: "2027-01-10", start_time: "18:00", end_time: "20:00", availability: "available" }] })
+  }), env);
+  assert.equal(interpreted.status, 200);
+  assert.equal((await interpreted.json()).review_status, "ready_for_review");
+  const blocked = await worker.fetch(new Request("https://example.test/findtime/api/reunions/reunion-1/correspondence/message-1/apply", {
+    method: "POST", headers, body: JSON.stringify({ approved: false })
+  }), env);
+  assert.equal(blocked.status, 403);
+  const applied = await worker.fetch(new Request("https://example.test/findtime/api/reunions/reunion-1/correspondence/message-1/apply", {
+    method: "POST", headers, body: JSON.stringify({ approved: true })
+  }), env);
+  assert.equal(applied.status, 200);
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO responses")));
+  assert.ok(DB.statements.some(x => x.sql.includes("UPDATE correspondence_messages SET participant_id")));
 });
