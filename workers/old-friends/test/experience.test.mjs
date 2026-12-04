@@ -44,3 +44,19 @@ test("calendar export requires the organizer session", async () => {
   assert.equal(response.status, 401);
   assert.deepEqual(await response.json(), { error: "This organizer session is not available in this browser." });
 });
+
+test("the shared guest link renders a private no-account response form", async () => {
+  const publicToken = "a".repeat(64);
+  const env = { DB: { prepare(sql) {
+    return {
+      bind() { return this; },
+      first: async () => ({ id: "reunion-1", title: "Old friends", description: "A hello", timezone: "America/Los_Angeles", location: "", status: "planning" }),
+      all: async () => ({ results: [{ date: "2027-01-10", start_time: "17:00", end_time: "21:00" }] })
+    };
+  } } };
+  const response = await worker.fetch(new Request("https://example.test/findtime/g/" + publicToken), env);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  for (const phrase of ["Your name", "Your email", "Possible dates", "Place or activity ideas", "SEND MY RESPONSE", "/findtime/api/public/" + publicToken + "/respond"]) assert.ok(html.includes(phrase), phrase);
+  assert.ok(!html.includes("other@example.com"));
+});
