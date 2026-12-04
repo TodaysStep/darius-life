@@ -128,7 +128,7 @@ export default {async fetch(req,env){
   if(p===BASE||p===BASE+"/"||p.startsWith(BASE+"/join/")){
     if(req.method!=="GET")return bad("Method not allowed.",405);
     const nonce=token(18);
-    return new Response(page(nonce),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","x-frame-options":"DENY","content-security-policy":"default-src 'self'; img-src 'self' data:; style-src 'nonce-"+nonce+"' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
+    return new Response(page(nonce),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","x-frame-options":"DENY","content-security-policy":"default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
   }
   return new Response("Not found.",{status:404,headers:{"cache-control":"no-store"}});
 }};
