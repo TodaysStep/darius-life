@@ -57,11 +57,11 @@ test("the shared guest link renders a private no-account response form", async (
   const response = await worker.fetch(new Request("https://example.test/findtime/g/" + publicToken), env);
   assert.equal(response.status, 200);
   const html = await response.text();
-  for (const phrase of ["Your name", "Your email", "Possible dates", "Place or activity ideas", "SEND MY RESPONSE", "self-reported", "/findtime/api/public/" + publicToken + "/respond"]) assert.ok(html.includes(phrase), phrase);
+  for (const phrase of ["Your name", "Your email", "Possible dates", "Place or activity ideas", "SEND MY RESPONSE", "Group availability so far", "Only combined counts are shown", "self-reported", "/findtime/api/public/" + publicToken + "/respond"]) assert.ok(html.includes(phrase), phrase);
   assert.ok(!html.includes("other@example.com"));
 });
 
-function fakeDb({reunion = null, participant = null, session = null, existingMessage = null, correspondence = null, prior = null, aiReservation = { neurons: 150 }} = {}) {
+function fakeDb({reunion = null, participant = null, session = null, existingMessage = null, correspondence = null, prior = null, aiReservation = { neurons: 150 }, aggregateRows = []} = {}) {
   const statements = [];
   return {
     statements,
@@ -84,6 +84,7 @@ function fakeDb({reunion = null, participant = null, session = null, existingMes
         },
         async all() {
           if (sql.includes("FROM date_options")) return { results: [{ date: "2027-01-10", start_time: "17:00", end_time: "21:00" }] };
+          if (sql.includes("FROM availability a JOIN responses")) return { results: aggregateRows };
           return { results: [] };
         },
         async run() { statements.push({ sql, args: this.args }); return { success: true }; }
@@ -276,7 +277,7 @@ test("the private guest return link renders a server-side update form", async ()
   const response = await worker.fetch(new Request("https://example.test/findtime/join/" + secret), { DB });
   assert.equal(response.status, 200);
   const html = await response.text();
-  for (const phrase of ["Your personal response", "Test Guest", "test-guest@example.com", "UPDATE MY RESPONSE", "/findtime/api/join/" + secret + "/respond"]) assert.ok(html.includes(phrase), phrase);
+  for (const phrase of ["Your personal response", "Test Guest", "test-guest@example.com", "UPDATE MY RESPONSE", "Group availability so far", "/findtime/api/join/" + secret + "/respond"]) assert.ok(html.includes(phrase), phrase);
   assert.ok(!html.includes("other@example.com"));
 });
 
@@ -363,4 +364,23 @@ test("a returning guest response appends a correction that supersedes the prior 
   assert.equal(response.status, 200);
   const responseInsert = DB.statements.find(x => x.sql.includes("INSERT INTO responses"));
   assert.equal(responseInsert.args[7], "prior-response");
+});
+
+test("shared guests receive aggregate availability only, never participant identities", async () => {
+  const publicToken = "9".repeat(64);
+  const reunion = { id: "reunion-5", title: "Synthetic reunion", description: "A hello", timezone: "America/Los_Angeles", location: "", status: "planning" };
+  const aggregateRows = [
+    { date: "2027-01-10", start_time: "17:00", end_time: "19:00", availability: "available" },
+    { date: "2027-01-10", start_time: "18:00", end_time: "20:00", availability: "available" },
+    { date: "2027-01-10", start_time: "18:00", end_time: "20:00", availability: "maybe" }
+  ];
+  const response = await worker.fetch(new Request("https://example.test/findtime/api/public/" + publicToken), { DB: fakeDb({ reunion, aggregateRows }) });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.aggregate[0].available, 2);
+  assert.equal(data.aggregate[0].maybe, 1);
+  assert.equal(data.aggregate[0].best_overlap, 2);
+  assert.equal(data.aggregate[0].best_window, "18:00–19:00");
+  assert.ok(!JSON.stringify(data.aggregate).includes("email"));
+  assert.ok(!JSON.stringify(data.aggregate).includes("name"));
 });
