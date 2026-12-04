@@ -5,11 +5,11 @@ import worker from "../src/index.js";
 test("the production route serves the mobile application and its same-origin script", async () => {
   const response = await worker.fetch(new Request("https://example.test/findthetime/"), {});
   assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type"), /text\\/html/);
+  assert.ok(response.headers.get("content-type").includes("text/html"));
   assert.match(response.headers.get("content-security-policy"), /script-src 'self'/);
   const html = await response.text();
   for (const phrase of ["OLD FRIENDS,", "NEW MEMORIES", "Find a day", "Pick a place", "Reconnect"]) assert.ok(html.includes(phrase), phrase);
-  assert.match(html, /<script src="\\/findthetime\\/app\\.js" defer><\\/script>/);
+  assert.ok(html.includes('<script src="/findthetime/app.js" defer></script>'));
   assert.ok(!html.includes("livinginstruments.com/correspondence"));
   const scriptResponse = await worker.fetch(new Request("https://example.test/findthetime/app.js"), {});
   assert.equal(scriptResponse.status, 200);
