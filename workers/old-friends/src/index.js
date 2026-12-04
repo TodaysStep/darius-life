@@ -165,7 +165,8 @@ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="v
 }
 export default {async fetch(req,env){
   const url=new URL(req.url),p=url.pathname;
-  if(p===BASE+"/app.js"&&req.method==="GET")return new Response(appSource,{headers:{"content-type":"application/javascript; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});\n  if(p===BASE+"/api/me"&&req.method==="GET"){const rid=await organizer(env,req);return rid?json({id:rid}):json({id:null})}
+  if(p===BASE+"/app.js"&&req.method==="GET")return new Response(appSource,{headers:{"content-type":"application/javascript; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+  if(p===BASE+"/api/me"&&req.method==="GET"){const rid=await organizer(env,req);return rid?json({id:rid}):json({id:null})}
   if(p.startsWith(BASE+"/api/")){try{return await api(req,env,url)}catch(e){return bad(e.message||"The request could not be completed.",400)}}
   if(p===BASE||p===BASE+"/"||p.startsWith(BASE+"/join/")){
     if(req.method!=="GET")return bad("Method not allowed.",405);
