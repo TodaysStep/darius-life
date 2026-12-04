@@ -18,7 +18,7 @@ The organizer confirms a date, time, and place only after reviewing the response
 - D1 database: `old-friends-new-memories`.
 - Routes: `darius.life/findthetime*` and `www.darius.life/findthetime*`.
 - Participant and organizer secrets are generated randomly; only SHA-256 hashes are stored in D1.
-- Organizer access is held in a Secure, HttpOnly, SameSite=Strict browser cookie for 30 days.
+- Organizer access is held in a Secure, HttpOnly, SameSite=Strict browser cookie for 30 days. A private return link is offered once at creation and can restore organizer access for 30 days; anyone holding it can manage the reunion, so keep it private.
 - Participant endpoints expose only the participant's own response. Other participants' emails and response histories are not returned.
 - Response corrections append a new response linked to the prior response; original payloads remain in the audit log.
 - Mutations require a same-origin request and are rate-limited by hashed client IP.
@@ -55,7 +55,7 @@ Source tests cover page rendering, embedded application-script parsing, and unau
 - Email ownership verification or organizer recovery on another device.
 - Outbound invitation email or parsing replies from an inbox.
 - Calendar provider integration or calendar invitation delivery.
-- Organizer edit/cancel controls and participant-link regeneration.
+- Organizer cancellation and editing the original reunion details.
 - Full iPhone Safari end-to-end acceptance.
 
 These are explicit gaps, not hidden assumptions. No invitations or calendar events have been sent.
