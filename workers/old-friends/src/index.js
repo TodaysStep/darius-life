@@ -374,7 +374,7 @@ export default {async fetch(req,env){
     let response=prior||{status:"interested",place_suggestions:"[]",note:""};
     if(prior){const av=await env.DB.prepare("SELECT date,start_time,end_time,availability FROM availability WHERE response_id=(SELECT id FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1)").bind(participant.id).all();response={...prior,availability:av.results};}
     const nonce=token(18);
-    return new Response(participantPage(participant,options.results,response,secret,nonce),{headers:htmlHeaders(nonce)});
+    return new Response(participantPage(participant,options.results,response,secret,nonce),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","x-frame-options":"DENY","content-security-policy":"default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
   }
   if(p===BASE||p===BASE+"/"){
     if(req.method!=="GET")return bad("Method not allowed.",405);
