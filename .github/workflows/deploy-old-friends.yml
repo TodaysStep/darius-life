@@ -42,8 +42,8 @@ jobs:
       - name: Verify live reunion entry point and database
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error https://darius.life/findthetime/ -o /tmp/reunion.html
+          curl --fail --silent --show-error https://darius.life/findtime/ -o /tmp/reunion.html
           grep -q 'Start a reunion' /tmp/reunion.html || grep -q 'Find a day' /tmp/reunion.html
-          curl --fail --silent --show-error https://darius.life/findthetime/app.js -o /tmp/reunion.js
+          curl --fail --silent --show-error https://darius.life/findtime/app.js -o /tmp/reunion.js
           grep -q 'CREATE THE GATHERING' /tmp/reunion.js
-          curl --fail --silent --show-error https://darius.life/findthetime/api/health
+          curl --fail --silent --show-error https://darius.life/findtime/api/health
