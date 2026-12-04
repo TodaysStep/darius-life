@@ -247,3 +247,23 @@ test("AI receptionist interpretation is a draft, bounded by the daily free-neuro
   assert.ok(DB.statements.some(x => x.sql.includes("UPDATE ai_usage SET neurons")));
   assert.ok(!DB.statements.some(x => x.sql.includes("INSERT INTO responses")));
 });
+
+test("an unreadable AI draft keeps its actual neuron usage and never changes the guest response", async () => {
+  const reunionId = "a0000000-0000-4000-8000-000000000001";
+  const messageId = "b0000000-0000-4000-8000-000000000002";
+  const DB = fakeDb({
+    session: { reunion_id: reunionId },
+    correspondence: { id: messageId, participant_id: "guest-1", sender_email: "guest@example.com", original_body: "I might be able to come.", review_status: "received" },
+    reunion: { id: reunionId, timezone: "America/Los_Angeles" }
+  });
+  const env = { DB, AI: { async run() { return { usage: { neurons: 12.5 }, response: "not structured output" }; } } };
+  const response = await worker.fetch(new Request("https://example.test/findtime/api/reunions/" + reunionId + "/correspondence/" + messageId + "/ai-interpret", {
+    method: "POST",
+    headers: { "content-type": "application/json", "origin": "https://example.test", "cookie": "ofnm_session=test-session" },
+    body: "{}"
+  }), env);
+  assert.equal(response.status, 502);
+  const usageUpdate = DB.statements.find(x => x.sql.includes("UPDATE ai_usage SET neurons=MAX(0,neurons-?)+?"));
+  assert.equal(usageUpdate.args[1], 12.5);
+  assert.ok(!DB.statements.some(x => x.sql.includes("INSERT INTO responses")));
+});
