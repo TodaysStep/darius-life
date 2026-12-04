@@ -26,7 +26,7 @@ async function dashboard(env,reunionId) {
   const options=await env.DB.prepare("SELECT * FROM date_options WHERE reunion_id=? ORDER BY date,start_time").bind(reunionId).all();
   const availability=await env.DB.prepare("SELECT a.participant_id,a.date,a.start_time,a.end_time,a.availability FROM availability a JOIN responses r ON r.id=a.response_id WHERE r.reunion_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=r.id) ORDER BY a.date,a.start_time").bind(reunionId).all();
   const latest=people.results;
-  const suggestions=[];
+  const suggestions=reunion.location?[reunion.location]:[];
   for(const p of latest){try{for(const place of JSON.parse(p.place_suggestions||"[]")) if(place && !suggestions.includes(place)) suggestions.push(place)}catch{}}
   const summaries=options.results.map(o=>{
     const rows=availability.results.filter(a=>a.date===o.date);
@@ -128,7 +128,7 @@ export default {async fetch(req,env){
   if(p===BASE||p===BASE+"/"||p.startsWith(BASE+"/join/")){
     if(req.method!=="GET")return bad("Method not allowed.",405);
     const nonce=token(18);
-    return new Response(page(nonce),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","x-frame-options":"DENY","content-security-policy":"default-src 'self'; img-src 'self' data:; style-src 'nonce-"+nonce+"' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
+    return new Response(page(nonce),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","x-frame-options":"DENY","content-security-policy":"default-src 'self'; img-src 'self' data:; style-src 'nonce-"+nonce+"' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
   }
   return new Response("Not found.",{status:404,headers:{"cache-control":"no-store"}});
 }};
