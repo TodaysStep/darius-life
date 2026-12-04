@@ -2,17 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
 
-test("the production route serves the complete reunion experience", async () => {
+test("the production route serves the mobile application and its same-origin script", async () => {
   const response = await worker.fetch(new Request("https://example.test/findthetime/"), {});
   assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type"), /text\/html/);
-  assert.match(response.headers.get("content-security-policy"), /script-src 'nonce-/);
+  assert.match(response.headers.get("content-type"), /text\\/html/);
+  assert.match(response.headers.get("content-security-policy"), /script-src 'self'/);
   const html = await response.text();
-  for (const phrase of ["OLD FRIENDS,", "NEW MEMORIES", "Find a day", "Pick a place", "Reconnect", "Start a reunion", "CREATE THE GATHERING"]) assert.ok(html.includes(phrase), phrase);
+  for (const phrase of ["OLD FRIENDS,", "NEW MEMORIES", "Find a day", "Pick a place", "Reconnect"]) assert.ok(html.includes(phrase), phrase);
+  assert.match(html, /<script src="\\/findthetime\\/app\\.js" defer><\\/script>/);
   assert.ok(!html.includes("livinginstruments.com/correspondence"));
-  const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)?.[1];
-  assert.ok(script, "nonce-protected application script is present");
-  assert.doesNotThrow(() => new Function(script), "application script parses");
+  const scriptResponse = await worker.fetch(new Request("https://example.test/findthetime/app.js"), {});
+  assert.equal(scriptResponse.status, 200);
+  const script = await scriptResponse.text();
+  for (const phrase of ["Start a reunion", "CREATE THE GATHERING", "ADD A PERSON", "SEND MY RESPONSE", "CONFIRM THE GATHERING"]) assert.ok(script.includes(phrase), phrase);
+  assert.doesNotThrow(() => new Function(script), "same-origin application script parses");
 });
 
 test("organizer dashboard is not exposed without its private browser session", async () => {
