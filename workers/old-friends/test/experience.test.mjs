@@ -60,3 +60,86 @@ test("the shared guest link renders a private no-account response form", async (
   for (const phrase of ["Your name", "Your email", "Possible dates", "Place or activity ideas", "SEND MY RESPONSE", "/findtime/api/public/" + publicToken + "/respond"]) assert.ok(html.includes(phrase), phrase);
   assert.ok(!html.includes("other@example.com"));
 });
+
+function fakeDb({reunion = null, participant = null} = {}) {
+  const statements = [];
+  return {
+    statements,
+    prepare(sql) {
+      const statement = {
+        args: [],
+        bind(...args) { this.args = args; return this; },
+        async first() {
+          if (sql.includes("request_limits")) return { hits: 1 };
+          if (sql.includes("WHERE public_token")) return reunion;
+          if (sql.includes("SELECT id FROM participants")) return participant;
+          if (sql.includes("SELECT id FROM responses")) return null;
+          return null;
+        },
+        async all() {
+          if (sql.includes("FROM date_options")) return { results: [{ date: "2027-01-10", start_time: "17:00", end_time: "21:00" }] };
+          return { results: [] };
+        },
+        async run() { statements.push({ sql, args: this.args }); return { success: true }; }
+      };
+      return statement;
+    }
+  };
+}
+
+test("organizer can create a reunion and receives separate private and guest links", async () => {
+  const DB = fakeDb();
+  const env = { DB };
+  const request = new Request("https://example.test/findtime/api/reunions", {
+    method: "POST",
+    headers: { "content-type": "application/json", "origin": "https://example.test" },
+    body: JSON.stringify({
+      title: "Synthetic reunion",
+      organizer_name: "Test Organizer",
+      organizer_email: "test-organizer@example.com",
+      timezone: "America/Los_Angeles",
+      date_options: [{ date: "2027-01-10", start_time: "17:00", end_time: "21:00" }]
+    })
+  });
+  const response = await worker.fetch(request, env);
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  assert.match(result.public_link, /^https:\/\/example\.test\/findtime\/g\/[a-f0-9]{64}$/);
+  assert.match(result.return_link, /^https:\/\/example\.test\/findtime\/#access=[a-f0-9]{64}$/);
+  assert.match(response.headers.get("set-cookie"), /HttpOnly; Secure; SameSite=Strict/);
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO reunions")));
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO date_options")));
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO organizer_sessions")));
+});
+
+test("a guest can submit a no-account response through the shared link and receives a private return link", async () => {
+  const publicToken = "b".repeat(64);
+  const reunion = { id: "reunion-1", title: "Synthetic reunion", description: "", timezone: "America/Los_Angeles", location: "", status: "planning" };
+  const DB = fakeDb({ reunion });
+  const env = { DB };
+  const body = new URLSearchParams({
+    name: "Test Guest",
+    email: "test-guest@example.com",
+    status: "interested",
+    date_0: "2027-01-10",
+    start_time_0: "18:00",
+    end_time_0: "20:00",
+    availability_0: "available",
+    place_suggestions: "Test Cafe\\nTown Park",
+    note: "Synthetic test only"
+  });
+  const request = new Request("https://example.test/findtime/api/public/" + publicToken + "/respond", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", "origin": "https://example.test" },
+    body
+  });
+  const response = await worker.fetch(request, env);
+  assert.equal(response.status, 201);
+  const html = await response.text();
+  assert.match(html, /Your response is saved/);
+  assert.match(html, /\/findtime\/join\/[a-f0-9]{64}/);
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO participants")));
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO responses")));
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO availability")));
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO audit_events")));
+});
