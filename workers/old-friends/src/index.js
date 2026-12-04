@@ -54,7 +54,7 @@ function calendarUtc(date,time,timezone){
   }
   return new Date(guess);
 }
-const icsEscape=value=>String(value??"").replace(/\\/g,"\\\\").replace(/\r?\n/g,"\\n").replace(/,/g,"\\,").replace(/;/g,"\\;");
+const icsEscape=value=>String(value??"").replace(/\\/g,"\\\\").replace(/\r?\n/g,"\n").replace(/,/g,"\\,").replace(/;/g,"\\;");
 function icsDate(value){return value.toISOString().replace(/[-:]/g,"").replace(/\.\d{3}/,"");}
 async function api(req,env,url) {
   const path=url.pathname.slice((BASE+"/api").length);
@@ -107,7 +107,7 @@ async function api(req,env,url) {
       if(!(await rateLimit(env,req,"public-response",12)))return bad("Too many updates. Please wait before trying again.",429);
       const b=await body(req),name=clean(b?.name,100),email=clean(b?.email,180).toLowerCase();
       const status=["interested","maybe","not_interested"].includes(b?.status)?b.status:null;
-      const avail=Array.isArray(b?.availability)?b.availability.slice(0,24):Object.keys(b||{}).filter(k=>/^date_\\d+$/.test(k)).map(k=>{const n=k.slice(5);return{date:b[k],start_time:b["start_time_"+n],end_time:b["end_time_"+n],availability:b["availability_"+n]}}).slice(0,24);
+      const avail=Array.isArray(b?.availability)?b.availability.slice(0,24):Object.keys(b||{}).filter(k=>/^date_\d+$/.test(k)).map(k=>{const n=k.slice(5);return{date:b[k],start_time:b["start_time_"+n],end_time:b["end_time_"+n],availability:b["availability_"+n]}}).slice(0,24);
       if(!name||!/^\S+@\S+\.\S+$/.test(email)||!status)return bad("Add your name, email, and response.");
       if(avail.some(a=>!validDate(a.date)||!validTime(a.start_time)||!validTime(a.end_time)||a.end_time<=a.start_time||!["available","maybe","unavailable"].includes(a.availability)))return bad("Please check your availability.");
       if(status==="interested"&&!avail.length)return bad("Please mark at least one date before sending an interested response.");
@@ -119,7 +119,7 @@ async function api(req,env,url) {
       if(!participant){const pid=id();await env.DB.prepare("INSERT INTO participants(id,reunion_id,name,email,access_token_hash,created_at) VALUES(?,?,?,?,?,?)").bind(pid,reunion.id,name,email,await hash(secret),stamp).run();participant={id:pid};}
       else await env.DB.prepare("UPDATE participants SET name=?,access_token_hash=? WHERE id=?").bind(name,await hash(secret),participant.id).run();
       const old=await env.DB.prepare("SELECT id FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1").bind(participant.id).first(),responseId=id();
-      const suggestions=Array.isArray(b.place_suggestions)?b.place_suggestions.map(x=>clean(x,120)).filter(Boolean).slice(0,8):clean(b.place_suggestions,1000).split(/\\n|,/).map(x=>clean(x,120)).filter(Boolean).slice(0,8);
+      const suggestions=Array.isArray(b.place_suggestions)?b.place_suggestions.map(x=>clean(x,120)).filter(Boolean).slice(0,8):clean(b.place_suggestions,1000).split(/\n|,/).map(x=>clean(x,120)).filter(Boolean).slice(0,8);
       await env.DB.prepare("INSERT INTO responses(id,reunion_id,participant_id,status,place_suggestions,note,received_at,supersedes_id) VALUES(?,?,?,?,?,?,?,?)").bind(responseId,reunion.id,participant.id,status,JSON.stringify(suggestions),clean(b.note,1000),stamp,old?.id||null).run();
       for(const a of avail)await env.DB.prepare("INSERT INTO availability(id,response_id,participant_id,date,start_time,end_time,timezone,availability) VALUES(?,?,?,?,?,?,?,?)").bind(id(),responseId,participant.id,a.date,a.start_time,a.end_time,reunion.timezone,a.availability).run();
       await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),reunion.id,"participant",participant.id,"response_received",JSON.stringify(b),null,stamp).run();
