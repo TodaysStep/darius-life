@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../src/index.js";
+import worker, { overlapSummary } from "../src/index.js";
 
 test("the production route serves the mobile application and its same-origin script", async () => {
   const response = await worker.fetch(new Request("https://example.test/findtime/"), {});
@@ -304,4 +304,14 @@ test("a guest can update their response through the private link without JavaScr
   assert.ok(DB.statements.some(x => x.sql.includes("UPDATE participants SET name")));
   assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO responses")));
   assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO availability")));
+});
+
+test("maximum overlap merges adjacent intervals and reports the longest continuous window", () => {
+  const result = overlapSummary([
+    { start_time: "17:00", end_time: "18:00", availability: "available" },
+    { start_time: "17:30", end_time: "18:30", availability: "available" },
+    { start_time: "18:00", end_time: "19:00", availability: "available" }
+  ]);
+  assert.equal(result.best_overlap, 2);
+  assert.equal(result.best_window, "17:30–18:30");
 });
