@@ -31,12 +31,6 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - name: Apply reunion database migrations
-        run: npx wrangler@4.152.0 d1 migrations apply old-friends-new-memories --remote
-        working-directory: workers/old-friends
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy only the dedicated reunion Worker
         uses: cloudflare/wrangler-action@v4
         with:
