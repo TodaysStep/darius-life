@@ -61,7 +61,7 @@ test("the shared guest link renders a private no-account response form", async (
   assert.ok(!html.includes("other@example.com"));
 });
 
-function fakeDb({reunion = null, participant = null, session = null, existingMessage = null, correspondence = null} = {}) {
+function fakeDb({reunion = null, participant = null, session = null, existingMessage = null, correspondence = null, prior = null} = {}) {
   const statements = [];
   return {
     statements,
@@ -74,11 +74,12 @@ function fakeDb({reunion = null, participant = null, session = null, existingMes
           if (sql.includes("ai_usage")) return { neurons: 150 };
           if (sql.includes("organizer_sessions")) return session;
           if (sql.includes("WHERE public_token")) return reunion;
+          if (sql.includes("FROM participants p JOIN reunions")) return participant;
           if (sql.includes("FROM reunions WHERE id")) return reunion;
           if (sql.includes("correspondence_messages") && sql.includes("dedupe_key")) return existingMessage;
           if (sql.includes("correspondence_messages")) return correspondence;
           if (sql.includes("SELECT id FROM participants")) return participant;
-          if (sql.includes("SELECT id FROM responses")) return null;
+          if (sql.includes("FROM responses")) return prior;
           return null;
         },
         async all() {
@@ -266,4 +267,41 @@ test("an unreadable AI draft keeps its actual neuron usage and never changes the
   const usageUpdate = DB.statements.find(x => x.sql.includes("UPDATE ai_usage SET neurons=MAX(0,neurons-?)+?"));
   assert.equal(usageUpdate.args[1], 12.5);
   assert.ok(!DB.statements.some(x => x.sql.includes("INSERT INTO responses")));
+});
+
+test("the private guest return link renders a server-side update form", async () => {
+  const secret = "d".repeat(64);
+  const participant = { id: "guest-1", name: "Test Guest", email: "test-guest@example.com", reunion_id: "reunion-3", title: "Old friends", description: "", timezone: "America/Los_Angeles", location: "", status: "planning" };
+  const DB = fakeDb({ participant });
+  const response = await worker.fetch(new Request("https://example.test/findtime/join/" + secret), { DB });
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  for (const phrase of ["Your personal response", "Test Guest", "test-guest@example.com", "UPDATE MY RESPONSE", "/findtime/api/join/" + secret + "/respond"]) assert.ok(html.includes(phrase), phrase);
+  assert.ok(!html.includes("other@example.com"));
+});
+
+test("a guest can update their response through the private link without JavaScript", async () => {
+  const secret = "e".repeat(64);
+  const participant = { id: "guest-1", name: "Test Guest", email: "test-guest@example.com", reunion_id: "reunion-3", title: "Old friends", timezone: "America/Los_Angeles" };
+  const DB = fakeDb({ participant });
+  const body = new URLSearchParams({
+    name: "Test Guest Updated",
+    status: "interested",
+    date_0: "2027-01-10",
+    start_time_0: "18:00",
+    end_time_0: "20:00",
+    availability_0: "available",
+    place_suggestions: "Test Cafe",
+    note: "Updated availability"
+  });
+  const response = await worker.fetch(new Request("https://example.test/findtime/api/join/" + secret + "/respond", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", "origin": "https://example.test" },
+    body
+  }), { DB });
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /Your response is updated/);
+  assert.ok(DB.statements.some(x => x.sql.includes("UPDATE participants SET name")));
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO responses")));
+  assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO availability")));
 });
