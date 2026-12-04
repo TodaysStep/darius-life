@@ -25,3 +25,10 @@ test("unknown routes do not expose an API or application surface", async () => {
   const response = await worker.fetch(new Request("https://example.test/findthetime/not-a-route"), {});
   assert.equal(response.status, 404);
 });
+
+test("the database health endpoint verifies the live D1 binding", async () => {
+  const env = { DB: { prepare: () => ({ first: async () => ({ ok: 1 }) }) } };
+  const response = await worker.fetch(new Request("https://example.test/findthetime/api/health"), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, database: "connected" });
+});
