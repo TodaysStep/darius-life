@@ -21,6 +21,26 @@ async function organizer(env,req,reunionId) {
   const row=await env.DB.prepare("SELECT reunion_id FROM organizer_sessions WHERE token_hash=? AND expires_at>?").bind(h,now()).first();
   return row && (!reunionId || row.reunion_id===reunionId) ? row.reunion_id : false;
 }
+function overlapSummary(rows){
+  const events=[];
+  for(const a of rows){const start=a.start_time.split(":").reduce((h,m)=>h*60+Number(m),0),end=a.end_time.split(":").reduce((h,m)=>h*60+Number(m),0);if(end>start&&a.availability==="available"){events.push([start,1]);events.push([end,-1]);}}
+  events.sort((a,b)=>a[0]-b[0]);
+  const segments=[];let active=0,previous=null,index=0;
+  while(index<events.length){
+    const at=events[index][0];
+    if(previous!==null&&at>previous&&active>0)segments.push({start:previous,end:at,count:active});
+    let delta=0;while(index<events.length&&events[index][0]===at){delta+=events[index][1];index++;}
+    active+=delta;previous=at;
+  }
+  const max=segments.reduce((value,s)=>Math.max(value,s.count),0);
+  let best=null;
+  for(const s of segments.filter(x=>x.count===max&&max>0)){
+    if(best&&best.end===s.start)best.end=s.end;
+    else if(!best||s.end-s.start>best.end-best.start)best={start:s.start,end:s.end};
+  }
+  const toTime=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+  return {best_overlap:max,best_window:best?toTime(best.start)+"–"+toTime(best.end):""};
+}
 async function dashboard(env,reunionId) {
   const reunion=await env.DB.prepare("SELECT * FROM reunions WHERE id=?").bind(reunionId).first();
   if(!reunion) return null;
