@@ -71,6 +71,7 @@ function fakeDb({reunion = null, participant = null, session = null, existingMes
         bind(...args) { this.args = args; return this; },
         async first() {
           if (sql.includes("request_limits")) return { hits: 1 };
+          if (sql.includes("ai_usage")) return { neurons: 150 };
           if (sql.includes("organizer_sessions")) return session;
           if (sql.includes("WHERE public_token")) return reunion;
           if (sql.includes("FROM reunions WHERE id")) return reunion;
@@ -211,4 +212,38 @@ test("correspondence keeps the original message separate from interpretation and
   assert.equal(applied.status, 200);
   assert.ok(DB.statements.some(x => x.sql.includes("INSERT INTO responses")));
   assert.ok(DB.statements.some(x => x.sql.includes("UPDATE correspondence_messages SET participant_id")));
+});
+
+test("AI receptionist interpretation is a draft, bounded by the daily free-neuron budget, and never auto-applies", async () => {
+  const reunionId = "a0000000-0000-4000-8000-000000000001";
+  const messageId = "b0000000-0000-4000-8000-000000000002";
+  const session = { reunion_id: reunionId };
+  const correspondence = { id: messageId, participant_id: "guest-1", sender_email: "guest@example.com", original_body: "Friday evening should work, but I need to check with my partner.", review_status: "received" };
+  const DB = fakeDb({ session, correspondence, reunion: { id: reunionId, timezone: "America/Los_Angeles" } });
+  const env = {
+    DB,
+    AI: { async run(model, options) {
+      assert.equal(model, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+      assert.equal(options.max_tokens, 256);
+      return { usage: { neurons: 10.05 }, response: JSON.stringify({
+        interpretation: "The guest is tentative and needs to confirm.",
+        response_status: "maybe",
+        confidence: "high",
+        proposed_availability: [],
+        place_suggestions: [],
+        clarification_question: "Can you confirm after checking with your partner?",
+        suggested_reply: "Thanks. Let us know when you have confirmed."
+      }) };
+    } }
+  };
+  const response = await worker.fetch(new Request("https://example.test/findtime/api/reunions/" + reunionId + "/correspondence/" + messageId + "/ai-interpret", {
+    method: "POST",
+    headers: { "content-type": "application/json", "origin": "https://example.test", "cookie": "ofnm_session=test-session" },
+    body: JSON.stringify({})
+  }), env);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).review_status, "needs_clarification");
+  assert.ok(DB.statements.some(x => x.sql.includes("UPDATE correspondence_messages SET interpretation")));
+  assert.ok(DB.statements.some(x => x.sql.includes("UPDATE ai_usage SET neurons")));
+  assert.ok(!DB.statements.some(x => x.sql.includes("INSERT INTO responses")));
 });
