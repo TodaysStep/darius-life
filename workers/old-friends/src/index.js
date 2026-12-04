@@ -51,7 +51,7 @@ async function api(req,env,url) {
     if(!title||!name||!/^\S+@\S+\.\S+$/.test(email)||!timezone) return bad("Add a reunion name, your name, a valid email, and a time zone.");
     const opts=Array.isArray(b.date_options)?b.date_options.slice(0,12):[];
     if(!opts.length||opts.some(o=>!validDate(o.date)||o.date<new Date().toISOString().slice(0,10)||!validTime(o.start_time)||!validTime(o.end_time)||o.end_time<=o.start_time)) return bad("Add at least one future date with a valid time window.");
-    if(new Set(opts.map(o=>o.date+"|"+o.start_time+"|"+o.end_time)).size!==opts.length) return bad("Remove duplicate date and time windows.");
+    if(new Set(opts.map(o=>o.date)).size!==opts.length) return bad("Choose one time window per proposed date.");
     try { new Intl.DateTimeFormat("en-US",{timeZone:timezone}); } catch { return bad("Choose a valid time zone."); }
     const rid=id(),session=token(),stamp=now(),expires=new Date(Date.now()+60*60*24*30*1000).toISOString();
     await env.DB.prepare("INSERT INTO reunions(id,title,description,date_start,date_end,timezone,location,status,organizer_email,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(rid,title,clean(b.description,1200),opts.map(x=>x.date).sort()[0],opts.map(x=>x.date).sort().at(-1),timezone,clean(b.location,180),"planning",email,stamp,stamp).run();
