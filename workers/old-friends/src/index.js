@@ -1,5 +1,5 @@
 import appSource from "./app.js";
-const BASE = "/findthetime";
+const BASE = "/findtime";
 const COOKIE = "ofnm_session";
 const MAX_BODY = 24000;
 const now = () => new Date().toISOString();
