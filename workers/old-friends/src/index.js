@@ -43,6 +43,17 @@ async function dashboard(env,reunionId) {
 }
 async function api(req,env,url) {
   const path=url.pathname.slice((BASE+"/api").length);
+  if(req.method==="POST"&&path==="/recover"){
+    if(!sameOrigin(req))return bad("Origin check failed.",403);
+    if(!(await rateLimit(env,req,"organizer-recovery",10)))return bad("Too many recovery attempts. Please wait.",429);
+    const b=await body(req),secret=clean(b?.token,64);
+    if(!/^[a-f0-9]{64}$/.test(secret))return bad("This private return link is not valid.",401);
+    const row=await env.DB.prepare("SELECT id,reunion_id FROM organizer_sessions WHERE recovery_token_hash=? AND expires_at>?").bind(await hash(secret),now()).first();
+    if(!row)return bad("This private return link has expired or is not valid.",401);
+    const session=token(),expires=new Date(Date.now()+60*60*24*30*1000).toISOString();
+    await env.DB.prepare("UPDATE organizer_sessions SET token_hash=?,expires_at=? WHERE id=?").bind(await hash(session),expires,row.id).run();
+    return json({id:row.reunion_id},200,{"set-cookie":COOKIE+"="+session+"; Path="+BASE+"; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000"});
+  }
   if(req.method==="POST" && path==="/reunions"){
     if(!sameOrigin(req)) return bad("Origin check failed.",403);
     if(!(await rateLimit(env,req,"create",5))) return bad("Too many reunion starts from this connection. Please wait before trying again.",429);
@@ -53,12 +64,12 @@ async function api(req,env,url) {
     if(!opts.length||opts.some(o=>!validDate(o.date)||o.date<new Date().toISOString().slice(0,10)||!validTime(o.start_time)||!validTime(o.end_time)||o.end_time<=o.start_time)) return bad("Add at least one future date with a valid time window.");
     if(new Set(opts.map(o=>o.date)).size!==opts.length) return bad("Choose one time window per proposed date.");
     try { new Intl.DateTimeFormat("en-US",{timeZone:timezone}); } catch { return bad("Choose a valid time zone."); }
-    const rid=id(),session=token(),stamp=now(),expires=new Date(Date.now()+60*60*24*30*1000).toISOString();
+    const rid=id(),session=token(),recovery=token(),stamp=now(),expires=new Date(Date.now()+60*60*24*30*1000).toISOString();
     await env.DB.prepare("INSERT INTO reunions(id,title,description,date_start,date_end,timezone,location,status,organizer_email,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(rid,title,clean(b.description,1200),opts.map(x=>x.date).sort()[0],opts.map(x=>x.date).sort().at(-1),timezone,clean(b.location,180),"planning",email,stamp,stamp).run();
     for(const o of opts) await env.DB.prepare("INSERT INTO date_options(id,reunion_id,date,start_time,end_time,timezone) VALUES(?,?,?,?,?,?)").bind(id(),rid,o.date,o.start_time,o.end_time,timezone).run();
-    await env.DB.prepare("INSERT INTO organizer_sessions(id,reunion_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)").bind(id(),rid,await hash(session),expires,stamp).run();
+    await env.DB.prepare("INSERT INTO organizer_sessions(id,reunion_id,token_hash,expires_at,created_at,recovery_token_hash) VALUES(?,?,?,?,?,?)").bind(id(),rid,await hash(session),expires,stamp,await hash(recovery)).run();
     await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,"organizer",rid,"reunion_created",JSON.stringify(b),null,stamp).run();
-    return json({id:rid},201,{"set-cookie":COOKIE+"="+session+"; Path="+BASE+"; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000"});
+    return json({id:rid,return_link:new URL(BASE+"/#access="+recovery,url.origin).toString()},201,{"set-cookie":COOKIE+"="+session+"; Path="+BASE+"; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000"});
   }
   const match=path.match(/^\/reunions\/([a-f0-9-]+)(?:\/(participants|approve))?$/);
   if(match){
@@ -85,6 +96,33 @@ async function api(req,env,url) {
       await env.DB.prepare("UPDATE reunions SET status='confirmed',location=?,updated_at=? WHERE id=?").bind(place,now(),rid).run();
       await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,"organizer",rid,"gathering_confirmed",JSON.stringify(details),"Organizer approved the gathering plan. No calendar invitation was sent.",now()).run();
       return json({ok:true,calendar_invites:"not_sent"});
+    }
+  }
+  const dateMatch=path.match(/^\\/reunions\\/([a-f0-9-]+)\\/dates$/);
+  if(dateMatch){
+    const rid=dateMatch[1],auth=await organizer(env,req,rid);if(!auth)return bad("This organizer session is not available in this browser.",401);
+    if(req.method==="POST"){
+      if(!sameOrigin(req))return bad("Origin check failed.",403);
+      if(!(await rateLimit(env,req,"add-date",20)))return bad("Too many date changes. Please wait.",429);
+      const b=await body(req),date=clean(b?.date,10),start=clean(b?.start_time,5),end=clean(b?.end_time,5);
+      if(!validDate(date)||date<new Date().toISOString().slice(0,10)||!validTime(start)||!validTime(end)||end<=start)return bad("Add a future date with a valid time window.");
+      const exists=await env.DB.prepare("SELECT id FROM date_options WHERE reunion_id=? AND date=?").bind(rid,date).first();if(exists)return bad("There is already one time window for that date.");
+      const reunion=await env.DB.prepare("SELECT timezone FROM reunions WHERE id=?").bind(rid).first();
+      await env.DB.prepare("INSERT INTO date_options(id,reunion_id,date,start_time,end_time,timezone) VALUES(?,?,?,?,?,?)").bind(id(),rid,date,start,end,reunion.timezone).run();
+      await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,"organizer",rid,"date_option_added",JSON.stringify({date,start_time:start,end_time:end}),null,now()).run();
+      return json({ok:true});
+    }
+  }
+  const linkMatch=path.match(/^\\/reunions\\/([a-f0-9-]+)\\/participants\\/([a-f0-9-]+)\\/link$/);
+  if(linkMatch){
+    const rid=linkMatch[1],pid=linkMatch[2],auth=await organizer(env,req,rid);if(!auth)return bad("This organizer session is not available in this browser.",401);
+    if(req.method==="POST"){
+      if(!sameOrigin(req))return bad("Origin check failed.",403);
+      const exists=await env.DB.prepare("SELECT id FROM participants WHERE id=? AND reunion_id=?").bind(pid,rid).first();if(!exists)return bad("Participant not found.",404);
+      const secret=token();
+      await env.DB.prepare("UPDATE participants SET access_token_hash=? WHERE id=? AND reunion_id=?").bind(await hash(secret),pid,rid).run();
+      await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,"organizer",rid,"participant_link_regenerated",JSON.stringify({participant_id:pid}),"The previous personal link is now invalid.",now()).run();
+      return json({join_url:new URL(BASE+"/join/"+secret,url.origin).toString()});
     }
   }
   const join=path.match(/^\/join\/([a-f0-9]{64})(?:\/respond)?$/);
