@@ -107,7 +107,7 @@ async function api(req,env,url) {
       if(!(await rateLimit(env,req,"public-response",12)))return bad("Too many updates. Please wait before trying again.",429);
       const b=await body(req),name=clean(b?.name,100),email=clean(b?.email,180).toLowerCase();
       const status=["interested","maybe","not_interested"].includes(b?.status)?b.status:null;
-      const avail=Array.isArray(b?.availability)?b.availability.slice(0,24):[];
+      const avail=Array.isArray(b?.availability)?b.availability.slice(0,24):Object.keys(b||{}).filter(k=>/^date_\\d+$/.test(k)).map(k=>{const n=k.slice(5);return{date:b[k],start_time:b["start_time_"+n],end_time:b["end_time_"+n],availability:b["availability_"+n]}}).slice(0,24);
       if(!name||!/^\S+@\S+\.\S+$/.test(email)||!status)return bad("Add your name, email, and response.");
       if(avail.some(a=>!validDate(a.date)||!validTime(a.start_time)||!validTime(a.end_time)||a.end_time<=a.start_time||!["available","maybe","unavailable"].includes(a.availability)))return bad("Please check your availability.");
       if(status==="interested"&&!avail.length)return bad("Please mark at least one date before sending an interested response.");
@@ -119,11 +119,16 @@ async function api(req,env,url) {
       if(!participant){const pid=id();await env.DB.prepare("INSERT INTO participants(id,reunion_id,name,email,access_token_hash,created_at) VALUES(?,?,?,?,?,?)").bind(pid,reunion.id,name,email,await hash(secret),stamp).run();participant={id:pid};}
       else await env.DB.prepare("UPDATE participants SET name=?,access_token_hash=? WHERE id=?").bind(name,await hash(secret),participant.id).run();
       const old=await env.DB.prepare("SELECT id FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1").bind(participant.id).first(),responseId=id();
-      const suggestions=Array.isArray(b.place_suggestions)?b.place_suggestions.map(x=>clean(x,120)).filter(Boolean).slice(0,8):[];
+      const suggestions=Array.isArray(b.place_suggestions)?b.place_suggestions.map(x=>clean(x,120)).filter(Boolean).slice(0,8):clean(b.place_suggestions,1000).split(/\\n|,/).map(x=>clean(x,120)).filter(Boolean).slice(0,8);
       await env.DB.prepare("INSERT INTO responses(id,reunion_id,participant_id,status,place_suggestions,note,received_at,supersedes_id) VALUES(?,?,?,?,?,?,?,?)").bind(responseId,reunion.id,participant.id,status,JSON.stringify(suggestions),clean(b.note,1000),stamp,old?.id||null).run();
       for(const a of avail)await env.DB.prepare("INSERT INTO availability(id,response_id,participant_id,date,start_time,end_time,timezone,availability) VALUES(?,?,?,?,?,?,?,?)").bind(id(),responseId,participant.id,a.date,a.start_time,a.end_time,reunion.timezone,a.availability).run();
       await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),reunion.id,"participant",participant.id,"response_received",JSON.stringify(b),null,stamp).run();
-      return json({ok:true,return_link:new URL(BASE+"/join/"+secret,url.origin).toString(),received_at:stamp});
+      const returnLink=new URL(BASE+"/join/"+secret,url.origin).toString();
+      if((req.headers.get("content-type")||"").includes("application/x-www-form-urlencoded")){
+        const safe=s=>String(s).replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
+        return new Response("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Your response is saved</title><body style=\"font:18px Georgia;max-width:620px;margin:12vh auto;padding:24px;background:#f5eee2;color:#302823\"><h1>Your response is saved.</h1><p>Keep this private link to update your response later:</p><p><a href=\""+safe(returnLink)+"\">RETURN TO YOUR RESPONSE</a></p></body></html>",{status:201,headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","content-security-policy":"default-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}});
+      }
+      return json({ok:true,return_link:returnLink,received_at:stamp});
     }
   }
   const calendarMatch=path.match(/^\/reunions\/([a-f0-9-]+)\/calendar\.ics$/);
@@ -220,6 +225,11 @@ async function api(req,env,url) {
   }
   return bad("Not found.",404);
 }
+function guestPage(reunion,options,publicToken,nonce){
+  const safe=s=>String(s??"").replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
+  const rows=options.map((o,i)=>'<fieldset style="border:1px solid #d8c8b6;padding:14px;margin:14px 0;background:#fffdf8"><legend>'+safe(new Date(o.date+"T12:00:00").toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"}))+'</legend><input type="hidden" name="date_'+i+'" value="'+safe(o.date)+'"><label>From <input type="time" name="start_time_'+i+'" min="'+safe(o.start_time)+'" max="'+safe(o.end_time)+'" value="'+safe(o.start_time)+'" required></label> <label>Until <input type="time" name="end_time_'+i+'" min="'+safe(o.start_time)+'" max="'+safe(o.end_time)+'" value="'+safe(o.end_time)+'" required></label><label>Availability <select name="availability_'+i+'"><option value="available">Available</option><option value="maybe">Maybe</option><option value="unavailable">Unavailable</option></select></label></fieldset>').join("");
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f5eee2"><title>'+safe(reunion.title)+' · Old Friends, New Memories</title><style nonce="'+nonce+'">body{margin:0;padding:24px 16px;background:#f5eee2;color:#302823;font:18px Georgia;line-height:1.6}.shell{max-width:680px;margin:auto}.panel{background:#fffaf1;border:1px solid #d8c8b6;padding:24px}h1,h2,button,label{font-family:"Courier New",monospace}h1{font-size:32px;line-height:1.1}.lead{color:#796b60}.field{display:flex;flex-direction:column;gap:6px;margin:14px 0}label{font-size:13px}input,textarea,select{font:16px Georgia;min-height:44px;padding:8px;border:1px solid #d8c8b6;background:#fffdf8;color:#302823;max-width:100%}button{background:#773e49;color:white;border:1px solid #773e49;padding:14px 18px;min-height:48px;font-size:12px;letter-spacing:.12em}.note{font-size:13px;color:#796b60}</style></head><body><main class="shell"><p style="text-transform:uppercase;letter-spacing:.14em;color:#773e49;font:12px Courier New">A gathering for the people who know the stories</p><h1>'+safe(reunion.title)+'</h1><p class="lead">'+safe(reunion.description||"A reunion begins with a hello.")+'</p><section class="panel"><h2>Let us know what works</h2><p>No account is needed. Add your details, mark your availability, and suggest a place if one comes to mind.</p><form action="'+BASE+'/api/public/'+safe(publicToken)+'/respond" method="post"><div class="field"><label for="name">Your name</label><input id="name" name="name" required autocomplete="name"></div><div class="field"><label for="email">Your email</label><input id="email" name="email" type="email" required autocomplete="email"></div><h2>Possible dates</h2>'+rows+'<div class="field"><label for="status">Your response</label><select id="status" name="status"><option value="interested">I’d like to come</option><option value="maybe">Maybe</option><option value="not_interested">I can’t make it</option></select></div><div class="field"><label for="place_suggestions">Place or activity ideas</label><textarea id="place_suggestions" name="place_suggestions"></textarea></div><div class="field"><label for="note">A note (optional)</label><textarea id="note" name="note"></textarea></div><button type="submit">SEND MY RESPONSE</button><p class="note">Your email and individual response are not shown to other guests. Keep the private return link after submitting if you want to update your response.</p></form></section></main><script src="'+BASE+'/app.js" defer></script></body></html>';
+}
 function page(nonce,join=false){
 return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f5eee2"><meta name="referrer" content="no-referrer"><title>Old Friends, New Memories</title><style nonce="${nonce}">
 @import url('https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&display=swap');
@@ -231,6 +241,14 @@ export default {async fetch(req,env){
   if(p===BASE+"/app.js"&&req.method==="GET")return new Response(appSource,{headers:{"content-type":"application/javascript; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
   if(p===BASE+"/api/me"&&req.method==="GET"){const rid=await organizer(env,req);return rid?json({id:rid}):json({id:null})}
   if(p.startsWith(BASE+"/api/")){try{return await api(req,env,url)}catch(e){return bad(e.message||"The request could not be completed.",400)}}
+  const guestRoute=p.match(new RegExp("^"+BASE+"/g/([a-f0-9]{64})$"));
+  if(guestRoute&&req.method==="GET"){
+    const reunion=await env.DB.prepare("SELECT id,title,description,timezone,location,status FROM reunions WHERE public_token=?").bind(guestRoute[1]).first();
+    if(!reunion)return new Response("This gathering link is not valid.",{status:404,headers:{"cache-control":"no-store"}});
+    const options=await env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=? ORDER BY date,start_time").bind(reunion.id).all();
+    const nonce=token(18);
+    return new Response(guestPage(reunion,options.results,guestRoute[1],nonce),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","x-frame-options":"DENY","content-security-policy":"default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
+  }
   if(p===BASE||p===BASE+"/"||p.startsWith(BASE+"/join/")){
     if(req.method!=="GET")return bad("Method not allowed.",405);
     const nonce=token(18);
