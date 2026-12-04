@@ -17,7 +17,7 @@ test("the production route serves the mobile application and its same-origin scr
   const scriptResponse = await worker.fetch(new Request("https://example.test/findtime/app.js"), {});
   assert.equal(scriptResponse.status, 200);
   const script = await scriptResponse.text();
-  for (const phrase of ["Start a reunion", "CREATE THE GATHERING", "ADD A PERSON", "SEND MY RESPONSE", "CONFIRM THE GATHERING", "Your shared guest link", "Your email", "No account is needed", "OPEN EMAIL DRAFT", "not verified", "Correspondence &amp; receptionist desk", "RECORD ORIGINAL MESSAGE", "SAVE INTERPRETATION FOR REVIEW", "APPROVE &amp; APPLY RESPONSE", "AI INTERPRET REPLY", "OPEN FOLLOW-UP EMAIL DRAFT", "reserves 40 neurons", "No paid model fallback", "sends this message and the offered date windows to Cloudflare Workers AI"]) assert.ok(script.includes(phrase), phrase);
+  for (const phrase of ["Start a reunion", "CREATE THE GATHERING", "ADD A PERSON", "SEND MY RESPONSE", "CONFIRM THE GATHERING", "Your shared guest link", "Your email", "No account is needed", "OPEN EMAIL DRAFT", "not verified", "Correspondence &amp; receptionist desk", "RECORD ORIGINAL MESSAGE", "SAVE INTERPRETATION FOR REVIEW", "APPROVE &amp; APPLY RESPONSE", "AI INTERPRET REPLY", "OPEN FOLLOW-UP EMAIL DRAFT", "reserves 40 neurons", "No paid model fallback", "ten requests maximum", "sends this message and the offered date windows to Cloudflare Workers AI"]) assert.ok(script.includes(phrase), phrase);
   assert.doesNotThrow(() => new Function(script), "same-origin application script parses");
 });
 
@@ -61,7 +61,7 @@ test("the shared guest link renders a private no-account response form", async (
   assert.ok(!html.includes("other@example.com"));
 });
 
-function fakeDb({reunion = null, participant = null, session = null, existingMessage = null, correspondence = null, prior = null} = {}) {
+function fakeDb({reunion = null, participant = null, session = null, existingMessage = null, correspondence = null, prior = null, aiReservation = { neurons: 150 }} = {}) {
   const statements = [];
   return {
     statements,
@@ -71,7 +71,7 @@ function fakeDb({reunion = null, participant = null, session = null, existingMes
         bind(...args) { this.args = args; return this; },
         async first() {
           if (sql.includes("request_limits")) return { hits: 1 };
-          if (sql.includes("ai_usage")) return { neurons: 150 };
+          if (sql.includes("ai_usage")) return aiReservation;
           if (sql.includes("organizer_sessions")) return session;
           if (sql.includes("WHERE public_token")) return reunion;
           if (sql.includes("FROM participants p JOIN reunions")) return participant;
@@ -314,4 +314,24 @@ test("maximum overlap merges adjacent intervals and reports the longest continuo
   ]);
   assert.equal(result.best_overlap, 2);
   assert.equal(result.best_window, "17:30–18:30");
+});
+
+test("the receptionist refuses further AI work after the daily request budget is reserved", async () => {
+  const reunionId = "a0000000-0000-4000-8000-000000000001";
+  const messageId = "b0000000-0000-4000-8000-000000000002";
+  const DB = fakeDb({
+    session: { reunion_id: reunionId },
+    correspondence: { id: messageId, participant_id: "guest-1", sender_email: "guest@example.com", original_body: "I can attend.", review_status: "received" },
+    reunion: { id: reunionId, timezone: "America/Los_Angeles" },
+    aiReservation: null
+  });
+  let modelCalls = 0;
+  const env = { DB, AI: { async run() { modelCalls++; return {}; } } };
+  const response = await worker.fetch(new Request("https://example.test/findtime/api/reunions/" + reunionId + "/correspondence/" + messageId + "/ai-interpret", {
+    method: "POST",
+    headers: { "content-type": "application/json", "origin": "https://example.test", "cookie": "ofnm_session=test-session" },
+    body: "{}"
+  }), env);
+  assert.equal(response.status, 429);
+  assert.equal(modelCalls, 0);
 });
