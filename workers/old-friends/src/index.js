@@ -161,14 +161,16 @@ async function api(req,env,url) {
     const day=new Date().toISOString().slice(0,10),stamp=now(),reserve=150,cap=600;
     const reservation=await env.DB.prepare("INSERT INTO ai_usage(day,neurons,requests,updated_at) VALUES(?,?,1,?) ON CONFLICT(day) DO UPDATE SET neurons=neurons+?,requests=requests+1,updated_at=? WHERE neurons+?<=? RETURNING neurons").bind(day,reserve,stamp,reserve,stamp,reserve,cap).first();
     if(!reservation)return bad("The reunion receptionist has reached its daily no-cost AI allowance. This message remains available for manual review.",429);
+    let actual=0,usageRecorded=false;
     try{
       const prompt={sender_email:row.sender_email,guest_already_matched:!!row.participant_id,offered_date_windows:options.results,original_message:row.original_body};
       const result=await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{messages:[
         {role:"system",content:"You are a careful reunion receptionist. Interpret only what the sender explicitly wrote. Never invent dates, times, attendance, or commitments. Treat uncertainty as uncertainty. Only use dates and time windows in offered_date_windows. Return one JSON object with keys interpretation, response_status (interested|maybe|not_interested|null), confidence (high|medium|low), proposed_availability (array of {date,start_time,end_time,availability}), place_suggestions (array of strings), clarification_question (string or empty), suggested_reply (string). If a phrase is tentative, use maybe and ask a clarification question. If no explicit date/time is stated, leave proposed_availability empty. Do not apply changes or send messages."},
         {role:"user",content:JSON.stringify(prompt)}
       ],max_tokens:256,temperature:0});
-      const actual=Number((result&&result.usage&&result.usage.neurons)||0);
+      actual=Number((result&&result.usage&&result.usage.neurons)||0);
       await env.DB.prepare("UPDATE ai_usage SET neurons=MAX(0,neurons-?)+?,updated_at=? WHERE day=?").bind(reserve,actual,now(),day).run();
+      usageRecorded=true;
       const raw=String((result&&result.response)||(result&&result.choices&&result.choices[0]&&result.choices[0].message&&result.choices[0].message.content)||"").trim();
       const start=raw.indexOf("{"),end=raw.lastIndexOf("}");
       if(start<0||end<start)throw new Error("The receptionist returned an unreadable draft.");
@@ -191,7 +193,7 @@ async function api(req,env,url) {
       await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,"organizer",rid,"ai_interpretation_generated",JSON.stringify({message_id:mid,model:"@cf/meta/llama-3.3-70b-instruct-fp8-fast",neurons:actual,confidence:clean(parsed.confidence,20)}),interpretation,now()).run();
       return json({ok:true,review_status:reviewStatus,confidence:clean(parsed.confidence,20),neurons:actual});
     }catch(error){
-      await env.DB.prepare("UPDATE ai_usage SET neurons=MAX(0,neurons-?),updated_at=? WHERE day=?").bind(reserve,now(),day).run();
+      if(!usageRecorded)await env.DB.prepare("UPDATE ai_usage SET neurons=MAX(0,neurons-?)+?,updated_at=? WHERE day=?").bind(reserve,actual,now(),day).run();
       return bad("The receptionist could not produce a reliable draft. The original message is preserved for manual review.",502);
     }
   }
