@@ -40,7 +40,8 @@ async function dashboard(env,reunionId) {
     const toTime=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
     return {...o,available:rows.filter(x=>x.availability==="available").length,maybe:rows.filter(x=>x.availability==="maybe").length,unavailable:rows.filter(x=>x.availability==="unavailable").length,best_overlap:max,best_window:best?toTime(best[0])+"–"+toTime(best[1]):""};
   });
-  return {reunion,participants:latest,date_options:summaries,place_suggestions:suggestions,counts:{invited:latest.length,responded:latest.filter(p=>p.received_at).length,interested:latest.filter(p=>p.status==="interested").length,maybe:latest.filter(p=>p.status==="maybe").length}};
+  const correspondence=await env.DB.prepare("SELECT id,participant_id,sender_name,sender_email,subject,original_body,received_at,interpretation,proposed_response,proposed_status,proposed_availability,proposed_place_suggestions,clarification_question,review_status,applied_at FROM correspondence_messages WHERE reunion_id=? ORDER BY received_at DESC LIMIT 100").bind(reunionId).all();
+  return {reunion,participants:latest,date_options:summaries,place_suggestions:suggestions,correspondence:correspondence.results,counts:{invited:latest.length,responded:latest.filter(p=>p.received_at).length,interested:latest.filter(p=>p.status==="interested").length,maybe:latest.filter(p=>p.status==="maybe").length}};
 }
 function calendarUtc(date,time,timezone){
   const [year,month,day]=date.split("-").map(Number),[hour,minute]=time.split(":").map(Number);
@@ -131,6 +132,59 @@ async function api(req,env,url) {
       }
       return json({ok:true,return_link:returnLink,received_at:stamp});
     }
+  }
+  const correspondenceMatch=path.match(/^\/reunions\/([a-f0-9-]+)\/correspondence$/);
+  if(correspondenceMatch&&req.method==="POST"){
+    const rid=correspondenceMatch[1],auth=await organizer(env,req,rid);if(!auth)return bad("This organizer session is not available in this browser.",401);
+    if(!sameOrigin(req))return bad("Origin check failed.",403);
+    if(!(await rateLimit(env,req,"correspondence",30)))return bad("Too many messages recorded. Please wait.",429);
+    const b=await body(req),senderEmail=clean(b?.sender_email,180).toLowerCase(),senderName=clean(b?.sender_name,100),subject=clean(b?.subject,240),original=clean(b?.original_body,12000),externalId=clean(b?.external_message_id,300);
+    if(!/^\S+@\S+\.\S+$/.test(senderEmail)||original.length<3)return bad("Add the sender email and the original message.");
+    const participant=await env.DB.prepare("SELECT id FROM participants WHERE reunion_id=? AND email=?").bind(rid,senderEmail).first();
+    const dedupe=await hash(rid+"|"+(externalId||senderEmail+"|"+subject+"|"+original));
+    const existing=await env.DB.prepare("SELECT id FROM correspondence_messages WHERE dedupe_key=?").bind(dedupe).first();
+    if(existing)return json({id:existing.id,duplicate:true,matched_participant:!!participant});
+    const messageId=id(),stamp=now();
+    await env.DB.prepare("INSERT INTO correspondence_messages(id,reunion_id,participant_id,channel,sender_name,sender_email,subject,original_body,external_message_id,dedupe_key,received_at,review_status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(messageId,rid,participant?.id||null,"manual",senderName,senderEmail,subject,original,externalId||null,dedupe,clean(b.received_at,40)||stamp,"received",stamp).run();
+    await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,"organizer",rid,"correspondence_recorded",JSON.stringify({message_id:messageId,sender_email:senderEmail,subject}),null,stamp).run();
+    return json({id:messageId,duplicate:false,matched_participant:!!participant},201);
+  }
+  const interpretMatch=path.match(/^\/reunions\/([a-f0-9-]+)\/correspondence\/([a-f0-9-]+)\/interpret$/);
+  if(interpretMatch&&req.method==="POST"){
+    const rid=interpretMatch[1],mid=interpretMatch[2],auth=await organizer(env,req,rid);if(!auth)return bad("This organizer session is not available in this browser.",401);
+    if(!sameOrigin(req))return bad("Origin check failed.",403);
+    const row=await env.DB.prepare("SELECT id FROM correspondence_messages WHERE id=? AND reunion_id=?").bind(mid,rid).first();if(!row)return bad("Correspondence record not found.",404);
+    const b=await body(req),interpretation=clean(b?.interpretation,4000),proposed=clean(b?.proposed_response,2000),question=clean(b?.clarification_question,1000),status=["interested","maybe","not_interested"].includes(b?.proposed_status)?b.proposed_status:null;
+    const availability=Array.isArray(b?.proposed_availability)?b.proposed_availability.slice(0,24):[];
+    if(!interpretation)return bad("Record the interpretation separately from the original message.");
+    if(availability.some(a=>!validDate(a.date)||!validTime(a.start_time)||!validTime(a.end_time)||a.end_time<=a.start_time||!["available","maybe","unavailable"].includes(a.availability)))return bad("Check the interpreted availability before saving.");
+    const reviewStatus=question?"needs_clarification":"ready_for_review";
+    await env.DB.prepare("UPDATE correspondence_messages SET interpretation=?,proposed_response=?,proposed_status=?,proposed_availability=?,proposed_place_suggestions=?,clarification_question=?,review_status=?,reviewed_at=? WHERE id=? AND reunion_id=?").bind(interpretation,proposed,status,JSON.stringify(availability),JSON.stringify(Array.isArray(b?.proposed_place_suggestions)?b.proposed_place_suggestions.map(x=>clean(x,120)).filter(Boolean).slice(0,8):[]),question,reviewStatus,now(),mid,rid).run();
+    await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,"organizer",rid,"correspondence_interpreted",JSON.stringify({message_id:mid,proposed_status:status,availability}),interpretation,now()).run();
+    return json({ok:true,review_status:reviewStatus});
+  }
+  const applyMatch=path.match(/^\/reunions\/([a-f0-9-]+)\/correspondence\/([a-f0-9-]+)\/apply$/);
+  if(applyMatch&&req.method==="POST"){
+    const rid=applyMatch[1],mid=applyMatch[2],auth=await organizer(env,req,rid);if(!auth)return bad("This organizer session is not available in this browser.",401);
+    if(!sameOrigin(req))return bad("Origin check failed.",403);
+    const b=await body(req);if(b?.approved!==true)return bad("Organizer approval is required before applying an interpretation.",403);
+    const row=await env.DB.prepare("SELECT * FROM correspondence_messages WHERE id=? AND reunion_id=?").bind(mid,rid).first();if(!row)return bad("Correspondence record not found.",404);
+    if(row.review_status!=="ready_for_review"||row.clarification_question)return bad("Resolve the clarification and review the interpretation before applying it.",409);
+    if(!["interested","maybe","not_interested"].includes(row.proposed_status))return bad("The interpretation needs a clear response status.",409);
+    let participantId=row.participant_id;
+    if(!participantId){const p=await env.DB.prepare("SELECT id FROM participants WHERE reunion_id=? AND email=?").bind(rid,row.sender_email).first();participantId=p?.id||null;}
+    if(!participantId)return bad("This sender is not matched to a guest. Add or match the guest before applying this response.",409);
+    let availability=[];try{availability=JSON.parse(row.proposed_availability||"[]")}catch{}
+    if(row.proposed_status==="not_interested")availability=availability.map(a=>({...a,availability:"unavailable"}));
+    const allowed=await env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=?").bind(rid).all();
+    if(availability.some(a=>{const o=allowed.results.find(x=>x.date===a.date);return !o||!validTime(a.start_time)||!validTime(a.end_time)||a.end_time<=a.start_time||a.start_time<o.start_time||a.end_time>o.end_time||!["available","maybe","unavailable"].includes(a.availability)}))return bad("The interpreted availability must fit the proposed date windows.",409);
+    const old=await env.DB.prepare("SELECT id FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1").bind(participantId).first();
+    const responseId=id(),stamp=now(),reunion=await env.DB.prepare("SELECT timezone FROM reunions WHERE id=?").bind(rid).first();
+    await env.DB.prepare("INSERT INTO responses(id,reunion_id,participant_id,status,place_suggestions,note,received_at,supersedes_id) VALUES(?,?,?,?,?,?,?,?)").bind(responseId,rid,participantId,row.proposed_status,row.proposed_place_suggestions||"[]","Correspondence interpretation approved by organizer. Original message retained separately.",stamp,old?.id||null).run();
+    for(const a of availability)await env.DB.prepare("INSERT INTO availability(id,response_id,participant_id,date,start_time,end_time,timezone,availability) VALUES(?,?,?,?,?,?,?,?)").bind(id(),responseId,participantId,a.date,a.start_time,a.end_time,reunion.timezone,a.availability).run();
+    await env.DB.prepare("UPDATE correspondence_messages SET participant_id=?,review_status='applied',applied_at=? WHERE id=? AND reunion_id=?").bind(participantId,stamp,mid,rid).run();
+    await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,"organizer",rid,"correspondence_response_applied",JSON.stringify({message_id:mid,response_id:responseId}),row.interpretation,stamp).run();
+    return json({ok:true,response_id:responseId});
   }
   const calendarMatch=path.match(/^\/reunions\/([a-f0-9-]+)\/calendar\.ics$/);
   if(calendarMatch&&req.method==="GET"){
