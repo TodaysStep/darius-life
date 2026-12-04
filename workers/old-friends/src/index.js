@@ -43,6 +43,7 @@ async function dashboard(env,reunionId) {
 }
 async function api(req,env,url) {
   const path=url.pathname.slice((BASE+"/api").length);
+  if(req.method==="GET"&&path==="/health"){const result=await env.DB.prepare("SELECT 1 AS ok").first();return json({ok:result?.ok===1,database:"connected"});}
   if(req.method==="POST"&&path==="/recover"){
     if(!sameOrigin(req))return bad("Origin check failed.",403);
     if(!(await rateLimit(env,req,"organizer-recovery",10)))return bad("Too many recovery attempts. Please wait.",429);
