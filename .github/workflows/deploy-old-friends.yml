@@ -3,15 +3,14 @@ on:
   push:
     branches: [main]
     paths:
-      - "workers/old-friends/**"
-      - ".github/workflows/deploy-old-friends.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "workers/old-friends/**"
-      - ".github/workflows/deploy-old-friends.yml"
+      - 'workers/old-friends/**'
+      - '.github/workflows/deploy-old-friends.yml'
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: old-friends-production
+  cancel-in-progress: false
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -19,25 +18,33 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
-      - run: node --test workers/old-friends/test/*.test.mjs
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Verify reunion app and protected organizer endpoints
+        run: node --test workers/old-friends/test/*.test.mjs
   deploy:
-    if: github.event_name == 'push'
     needs: test
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - uses: actions/checkout@v4
-      - uses: cloudflare/wrangler-action@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Deploy only the dedicated reunion Worker
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: workers/old-friends
-          wranglerVersion: "4.152.0"
-          command: d1 migrations apply old-friends-new-memories --remote
-      - uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: workers/old-friends
-          wranglerVersion: "4.152.0"
+          wranglerVersion: '4.152.0'
           command: deploy
+      - name: Verify live reunion entry point and database
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error https://darius.life/findthetime/ -o /tmp/reunion.html
+          grep -q 'Start a reunion' /tmp/reunion.html || grep -q 'Find a day' /tmp/reunion.html
+          curl --fail --silent --show-error https://darius.life/findthetime/app.js -o /tmp/reunion.js
+          grep -q 'CREATE THE GATHERING' /tmp/reunion.js
+          curl --fail --silent --show-error https://darius.life/findthetime/api/health
