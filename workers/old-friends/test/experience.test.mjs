@@ -17,7 +17,7 @@ test("the production route serves the mobile application and its same-origin scr
   const scriptResponse = await worker.fetch(new Request("https://example.test/findtime/app.js"), {});
   assert.equal(scriptResponse.status, 200);
   const script = await scriptResponse.text();
-  for (const phrase of ["Start a reunion", "CREATE THE GATHERING", "ADD A PERSON", "SEND MY RESPONSE", "CONFIRM THE GATHERING", "Your shared guest link", "Your email", "No account is needed"]) assert.ok(script.includes(phrase), phrase);
+  for (const phrase of ["Start a reunion", "CREATE THE GATHERING", "ADD A PERSON", "SEND MY RESPONSE", "CONFIRM THE GATHERING", "Your shared guest link", "Your email", "No account is needed", "OPEN EMAIL DRAFT", "not verified"]) assert.ok(script.includes(phrase), phrase);
   assert.doesNotThrow(() => new Function(script), "same-origin application script parses");
 });
 
@@ -57,7 +57,7 @@ test("the shared guest link renders a private no-account response form", async (
   const response = await worker.fetch(new Request("https://example.test/findtime/g/" + publicToken), env);
   assert.equal(response.status, 200);
   const html = await response.text();
-  for (const phrase of ["Your name", "Your email", "Possible dates", "Place or activity ideas", "SEND MY RESPONSE", "/findtime/api/public/" + publicToken + "/respond"]) assert.ok(html.includes(phrase), phrase);
+  for (const phrase of ["Your name", "Your email", "Possible dates", "Place or activity ideas", "SEND MY RESPONSE", "self-reported", "/findtime/api/public/" + publicToken + "/respond"]) assert.ok(html.includes(phrase), phrase);
   assert.ok(!html.includes("other@example.com"));
 });
 
