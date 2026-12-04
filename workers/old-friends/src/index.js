@@ -175,7 +175,8 @@ async function api(req,env,url) {
       const start=raw.indexOf("{"),end=raw.lastIndexOf("}");
       if(start<0||end<start)throw new Error("The receptionist returned an unreadable draft.");
       const parsed=JSON.parse(raw.slice(start,end+1));
-      const status=["interested","maybe","not_interested"].includes(parsed.response_status)?parsed.response_status:null;
+      const rawStatus=parsed.response_status||parsed.status;
+      const status=["interested","available","yes"].includes(rawStatus)?"interested":["maybe","tentative","uncertain"].includes(rawStatus)?"maybe":["not_interested","unavailable","declined","no"].includes(rawStatus)?"not_interested":null;
       let availability=Array.isArray(parsed.proposed_availability)?parsed.proposed_availability.slice(0,12):[];
       let clarification=clean(parsed.clarification_question,1000);
       for(const a of availability){
@@ -186,7 +187,7 @@ async function api(req,env,url) {
       }
       if(!row.participant_id)clarification=clarification||"This sender is not matched to a guest yet. Match the email to a guest before applying a response.";
       const interpretation=clean(parsed.interpretation,3000)||"The message needs organizer review.";
-      const suggestedReply=clean(parsed.suggested_reply,1500);
+      const suggestedReply=clean(parsed.suggested_reply||parsed.proposed_response,1500);
       const suggestions=Array.isArray(parsed.place_suggestions)?parsed.place_suggestions.map(x=>clean(x,120)).filter(Boolean).slice(0,8):[];
       const reviewStatus=clarification?"needs_clarification":"ready_for_review";
       await env.DB.prepare("UPDATE correspondence_messages SET interpretation=?,proposed_response=?,proposed_status=?,proposed_availability=?,proposed_place_suggestions=?,clarification_question=?,review_status=?,reviewed_at=? WHERE id=? AND reunion_id=?").bind(interpretation,suggestedReply,status,JSON.stringify(availability),JSON.stringify(suggestions),clarification,reviewStatus,now(),mid,rid).run();
