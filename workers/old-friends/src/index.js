@@ -107,8 +107,9 @@ async function api(req,env,url) {
       if(!(await rateLimit(env,req,"public-response",12)))return bad("Too many updates. Please wait before trying again.",429);
       const b=await body(req),name=clean(b?.name,100),email=clean(b?.email,180).toLowerCase();
       const status=["interested","maybe","not_interested"].includes(b?.status)?b.status:null;
-      const avail=Array.isArray(b?.availability)?b.availability.slice(0,24):Object.keys(b||{}).filter(k=>/^date_\d+$/.test(k)).map(k=>{const n=k.slice(5);return{date:b[k],start_time:b["start_time_"+n],end_time:b["end_time_"+n],availability:b["availability_"+n]}}).slice(0,24);
+      let avail=Array.isArray(b?.availability)?b.availability.slice(0,24):Object.keys(b||{}).filter(k=>/^date_\d+$/.test(k)).map(k=>{const n=k.slice(5);return{date:b[k],start_time:b["start_time_"+n],end_time:b["end_time_"+n],availability:b["availability_"+n]}}).slice(0,24);
       if(!name||!/^\S+@\S+\.\S+$/.test(email)||!status)return bad("Add your name, email, and response.");
+      if(status==="not_interested")avail=avail.map(a=>({...a,availability:"unavailable"}));
       if(avail.some(a=>!validDate(a.date)||!validTime(a.start_time)||!validTime(a.end_time)||a.end_time<=a.start_time||!["available","maybe","unavailable"].includes(a.availability)))return bad("Please check your availability.");
       if(status==="interested"&&!avail.length)return bad("Please mark at least one date before sending an interested response.");
       if(new Set(avail.map(a=>a.date)).size!==avail.length)return bad("Choose one availability response per proposed date.");
