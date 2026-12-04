@@ -42,6 +42,20 @@ async function dashboard(env,reunionId) {
   });
   return {reunion,participants:latest,date_options:summaries,place_suggestions:suggestions,counts:{invited:latest.length,responded:latest.filter(p=>p.received_at).length,interested:latest.filter(p=>p.status==="interested").length,maybe:latest.filter(p=>p.status==="maybe").length}};
 }
+function calendarUtc(date,time,timezone){
+  const [year,month,day]=date.split("-").map(Number),[hour,minute]=time.split(":").map(Number);
+  const target=Date.UTC(year,month-1,day,hour,minute,0);
+  let guess=target;
+  const fmt=new Intl.DateTimeFormat("en-US",{timeZone:timezone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+  for(let i=0;i<4;i++){
+    const parts=Object.fromEntries(fmt.formatToParts(new Date(guess)).map(p=>[p.type,p.value]));
+    const seen=Date.UTC(Number(parts.year),Number(parts.month)-1,Number(parts.day),Number(parts.hour),Number(parts.minute),Number(parts.second));
+    const delta=target-seen;if(!delta)break;guess+=delta;
+  }
+  return new Date(guess);
+}
+const icsEscape=value=>String(value??"").replace(/\\/g,"\\\\").replace(/\r?\n/g,"\\n").replace(/,/g,"\\,").replace(/;/g,"\\;");
+function icsDate(value){return value.toISOString().replace(/[-:]/g,"").replace(/\.\d{3}/,"");}
 async function api(req,env,url) {
   const path=url.pathname.slice((BASE+"/api").length);
   if(req.method==="GET"&&path==="/health"){const result=await env.DB.prepare("SELECT 1 AS ok").first();return json({ok:result?.ok===1,database:"connected"});}
@@ -72,6 +86,16 @@ async function api(req,env,url) {
     await env.DB.prepare("INSERT INTO organizer_sessions(id,reunion_id,token_hash,expires_at,created_at,recovery_token_hash) VALUES(?,?,?,?,?,?)").bind(id(),rid,await hash(session),expires,stamp,await hash(recovery)).run();
     await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,"organizer",rid,"reunion_created",JSON.stringify(b),null,stamp).run();
     return json({id:rid,return_link:new URL(BASE+"/#access="+recovery,url.origin).toString()},201,{"set-cookie":COOKIE+"="+session+"; Path="+BASE+"; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000"});
+  }
+  const calendarMatch=path.match(/^\/reunions\/([a-f0-9-]+)\/calendar\.ics$/);
+  if(calendarMatch&&req.method==="GET"){
+    const rid=calendarMatch[1],auth=await organizer(env,req,rid);if(!auth)return bad("This organizer session is not available in this browser.",401);
+    const approval=await env.DB.prepare("SELECT details FROM calendar_approvals WHERE reunion_id=? ORDER BY approved_at DESC LIMIT 1").bind(rid).first();
+    if(!approval)return bad("Confirm the gathering before downloading its calendar file.",404);
+    const reunion=await env.DB.prepare("SELECT title,description,timezone FROM reunions WHERE id=?").bind(rid).first();
+    const details=JSON.parse(approval.details),start=calendarUtc(details.date,details.start_time,reunion.timezone),end=calendarUtc(details.date,details.end_time,reunion.timezone);
+    const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Living Instruments//Old Friends New Memories//EN","CALSCALE:GREGORIAN","METHOD:PUBLISH","BEGIN:VEVENT","UID:"+rid+"@darius.life","DTSTAMP:"+icsDate(new Date()),"DTSTART:"+icsDate(start),"DTEND:"+icsDate(end),"SUMMARY:"+icsEscape(reunion.title),"LOCATION:"+icsEscape(details.place),"DESCRIPTION:"+icsEscape(reunion.description||"A gathering for old friends and new memories."),"END:VEVENT","END:VCALENDAR"];
+    return new Response(lines.join("\r\n")+"\r\n",{headers:{"content-type":"text/calendar; charset=utf-8","content-disposition":'attachment; filename="old-friends-new-memories.ics"',"cache-control":"no-store","x-content-type-options":"nosniff"}});
   }
   const match=path.match(/^\/reunions\/([a-f0-9-]+)(?:\/(participants|approve))?$/);
   if(match){
