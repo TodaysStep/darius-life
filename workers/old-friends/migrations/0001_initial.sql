@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS reunions (
   status TEXT NOT NULL DEFAULT 'planning',
   organizer_email TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  public_token TEXT
 );
 CREATE TABLE IF NOT EXISTS participants (
   id TEXT PRIMARY KEY,
