@@ -226,15 +226,15 @@ test("AI receptionist interpretation is a draft, bounded by the daily free-neuro
     AI: { async run(model, options) {
       assert.equal(model, "@cf/meta/llama-3.1-8b-instruct-fp8-fast");
       assert.equal(options.max_tokens, 192);
-      return { usage: { neurons: 10.05 }, response: JSON.stringify({
+      return { usage: { neurons: 4.1 }, response: {
         interpretation: "The guest is tentative and needs to confirm.",
         response_status: "maybe",
-        confidence: "high",
+        confidence: 0.8,
         proposed_availability: [],
         place_suggestions: [],
         clarification_question: "Can you confirm after checking with your partner?",
         suggested_reply: "Thanks. Let us know when you have confirmed."
-      }) };
+      } };
     } }
   };
   const response = await worker.fetch(new Request("https://example.test/findtime/api/reunions/" + reunionId + "/correspondence/" + messageId + "/ai-interpret", {
