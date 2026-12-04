@@ -10,6 +10,9 @@ test("the production route serves the mobile application and its same-origin scr
   const html = await response.text();
   for (const phrase of ["OLD FRIENDS,", "NEW MEMORIES", "Find a day", "Pick a place", "Reconnect"]) assert.ok(html.includes(phrase), phrase);
   assert.ok(html.includes('<script src="/findtime/app.js" defer></script>'));
+  assert.ok(html.includes("Start a reunion"));
+  assert.ok(html.includes('name="organizer_email"'));
+  assert.ok(html.includes("CREATE THE GATHERING"));
   assert.ok(!html.includes("livinginstruments.com/correspondence"));
   const scriptResponse = await worker.fetch(new Request("https://example.test/findtime/app.js"), {});
   assert.equal(scriptResponse.status, 200);
