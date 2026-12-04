@@ -1,0 +1,43 @@
+name: Deploy Old Friends, New Memories
+on:
+  push:
+    branches: [main]
+    paths:
+      - "workers/old-friends/**"
+      - ".github/workflows/deploy-old-friends.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "workers/old-friends/**"
+      - ".github/workflows/deploy-old-friends.yml"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node --test workers/old-friends/test/*.test.mjs
+  deploy:
+    if: github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: workers/old-friends
+          wranglerVersion: "4.152.0"
+          command: d1 migrations apply old-friends-new-memories --remote
+      - uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: workers/old-friends
+          wranglerVersion: "4.152.0"
+          command: deploy
