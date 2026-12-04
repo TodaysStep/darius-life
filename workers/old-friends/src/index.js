@@ -80,12 +80,45 @@ async function api(req,env,url) {
     if(!opts.length||opts.some(o=>!validDate(o.date)||o.date<new Date().toISOString().slice(0,10)||!validTime(o.start_time)||!validTime(o.end_time)||o.end_time<=o.start_time)) return bad("Add at least one future date with a valid time window.");
     if(new Set(opts.map(o=>o.date)).size!==opts.length) return bad("Choose one time window per proposed date.");
     try { new Intl.DateTimeFormat("en-US",{timeZone:timezone}); } catch { return bad("Choose a valid time zone."); }
-    const rid=id(),session=token(),recovery=token(),stamp=now(),expires=new Date(Date.now()+60*60*24*30*1000).toISOString();
-    await env.DB.prepare("INSERT INTO reunions(id,title,description,date_start,date_end,timezone,location,status,organizer_email,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(rid,title,clean(b.description,1200),opts.map(x=>x.date).sort()[0],opts.map(x=>x.date).sort().at(-1),timezone,clean(b.location,180),"planning",email,stamp,stamp).run();
+    const rid=id(),session=token(),recovery=token(),publicToken=token(),stamp=now(),expires=new Date(Date.now()+60*60*24*30*1000).toISOString();
+    await env.DB.prepare("INSERT INTO reunions(id,title,description,date_start,date_end,timezone,location,status,organizer_email,created_at,updated_at,public_token) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(rid,title,clean(b.description,1200),opts.map(x=>x.date).sort()[0],opts.map(x=>x.date).sort().at(-1),timezone,clean(b.location,180),"planning",email,stamp,stamp,publicToken).run();
     for(const o of opts) await env.DB.prepare("INSERT INTO date_options(id,reunion_id,date,start_time,end_time,timezone) VALUES(?,?,?,?,?,?)").bind(id(),rid,o.date,o.start_time,o.end_time,timezone).run();
     await env.DB.prepare("INSERT INTO organizer_sessions(id,reunion_id,token_hash,expires_at,created_at,recovery_token_hash) VALUES(?,?,?,?,?,?)").bind(id(),rid,await hash(session),expires,stamp,await hash(recovery)).run();
     await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),rid,"organizer",rid,"reunion_created",JSON.stringify(b),null,stamp).run();
-    return json({id:rid,return_link:new URL(BASE+"/#access="+recovery,url.origin).toString()},201,{"set-cookie":COOKIE+"="+session+"; Path="+BASE+"; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000"});
+    return json({id:rid,return_link:new URL(BASE+"/#access="+recovery,url.origin).toString(),public_link:new URL(BASE+"/g/"+publicToken,url.origin).toString()},201,{"set-cookie":COOKIE+"="+session+"; Path="+BASE+"; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000"});
+  }
+  const publicMatch=path.match(/^\/public\/([a-f0-9]{64})(?:\/respond)?$/);
+  if(publicMatch){
+    const publicToken=publicMatch[1];
+    const reunion=await env.DB.prepare("SELECT id,title,description,timezone,location,status FROM reunions WHERE public_token=?").bind(publicToken).first();
+    if(!reunion)return bad("This gathering link is not valid.",404);
+    if(req.method==="GET"&&!path.endsWith("/respond")){
+      const opts=await env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=? ORDER BY date,start_time").bind(reunion.id).all();
+      return json({reunion,date_options:opts.results});
+    }
+    if(req.method==="POST"&&path.endsWith("/respond")){
+      if(!sameOrigin(req))return bad("Origin check failed.",403);
+      if(!(await rateLimit(env,req,"public-response",12)))return bad("Too many updates. Please wait before trying again.",429);
+      const b=await body(req),name=clean(b?.name,100),email=clean(b?.email,180).toLowerCase();
+      const status=["interested","maybe","not_interested"].includes(b?.status)?b.status:null;
+      const avail=Array.isArray(b?.availability)?b.availability.slice(0,24):[];
+      if(!name||!/^\S+@\S+\.\S+$/.test(email)||!status)return bad("Add your name, email, and response.");
+      if(avail.some(a=>!validDate(a.date)||!validTime(a.start_time)||!validTime(a.end_time)||a.end_time<=a.start_time||!["available","maybe","unavailable"].includes(a.availability)))return bad("Please check your availability.");
+      if(status==="interested"&&!avail.length)return bad("Please mark at least one date before sending an interested response.");
+      if(new Set(avail.map(a=>a.date)).size!==avail.length)return bad("Choose one availability response per proposed date.");
+      const allowed=await env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=?").bind(reunion.id).all();
+      if(avail.some(a=>{const o=allowed.results.find(x=>x.date===a.date);return !o||a.start_time<o.start_time||a.end_time>o.end_time}))return bad("Availability must stay within a proposed date and time window.");
+      let participant=await env.DB.prepare("SELECT id FROM participants WHERE reunion_id=? AND email=?").bind(reunion.id,email).first();
+      const secret=token(),stamp=now();
+      if(!participant){const pid=id();await env.DB.prepare("INSERT INTO participants(id,reunion_id,name,email,access_token_hash,created_at) VALUES(?,?,?,?,?,?)").bind(pid,reunion.id,name,email,await hash(secret),stamp).run();participant={id:pid};}
+      else await env.DB.prepare("UPDATE participants SET name=?,access_token_hash=? WHERE id=?").bind(name,await hash(secret),participant.id).run();
+      const old=await env.DB.prepare("SELECT id FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1").bind(participant.id).first(),responseId=id();
+      const suggestions=Array.isArray(b.place_suggestions)?b.place_suggestions.map(x=>clean(x,120)).filter(Boolean).slice(0,8):[];
+      await env.DB.prepare("INSERT INTO responses(id,reunion_id,participant_id,status,place_suggestions,note,received_at,supersedes_id) VALUES(?,?,?,?,?,?,?,?)").bind(responseId,reunion.id,participant.id,status,JSON.stringify(suggestions),clean(b.note,1000),stamp,old?.id||null).run();
+      for(const a of avail)await env.DB.prepare("INSERT INTO availability(id,response_id,participant_id,date,start_time,end_time,timezone,availability) VALUES(?,?,?,?,?,?,?,?)").bind(id(),responseId,participant.id,a.date,a.start_time,a.end_time,reunion.timezone,a.availability).run();
+      await env.DB.prepare("INSERT INTO audit_events(id,reunion_id,actor_type,actor_id,event_type,original_payload,interpretation,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id(),reunion.id,"participant",participant.id,"response_received",JSON.stringify(b),null,stamp).run();
+      return json({ok:true,return_link:new URL(BASE+"/join/"+secret,url.origin).toString(),received_at:stamp});
+    }
   }
   const calendarMatch=path.match(/^\/reunions\/([a-f0-9-]+)\/calendar\.ics$/);
   if(calendarMatch&&req.method==="GET"){
