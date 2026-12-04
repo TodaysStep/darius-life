@@ -98,7 +98,7 @@ async function api(req,env,url) {
       return json({ok:true,calendar_invites:"not_sent"});
     }
   }
-  const dateMatch=path.match(/^\\/reunions\\/([a-f0-9-]+)\\/dates$/);
+  const dateMatch=path.match(/^\/reunions\/([a-f0-9-]+)\/dates$/);
   if(dateMatch){
     const rid=dateMatch[1],auth=await organizer(env,req,rid);if(!auth)return bad("This organizer session is not available in this browser.",401);
     if(req.method==="POST"){
@@ -113,7 +113,7 @@ async function api(req,env,url) {
       return json({ok:true});
     }
   }
-  const linkMatch=path.match(/^\\/reunions\\/([a-f0-9-]+)\\/participants\\/([a-f0-9-]+)\\/link$/);
+  const linkMatch=path.match(/^\/reunions\/([a-f0-9-]+)\/participants\/([a-f0-9-]+)\/link$/);
   if(linkMatch){
     const rid=linkMatch[1],pid=linkMatch[2],auth=await organizer(env,req,rid);if(!auth)return bad("This organizer session is not available in this browser.",401);
     if(req.method==="POST"){
