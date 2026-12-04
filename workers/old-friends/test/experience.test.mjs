@@ -35,3 +35,9 @@ test("the database health endpoint verifies the live D1 binding", async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ok: true, database: "connected" });
 });
+
+test("calendar export requires the organizer session", async () => {
+  const response = await worker.fetch(new Request("https://example.test/findthetime/api/reunions/00000000-0000-0000-0000-000000000000/calendar.ics"), {});
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "This organizer session is not available in this browser." });
+});
