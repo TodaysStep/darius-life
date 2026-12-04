@@ -13,6 +13,7 @@ const validTime = s => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);
 const getCookie = (req,name) => (req.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(name+"="))?.slice(name.length+1);
 async function body(req) { const len=Number(req.headers.get("content-length")||0); if(len>MAX_BODY) throw new Error("Request too large."); const t=await req.text(); if(t.length>MAX_BODY) throw new Error("Request too large."); try{return JSON.parse(t||"{}")}catch{return null} }
 function sameOrigin(req) { const origin=req.headers.get("Origin"); return !!origin && new URL(origin).host===new URL(req.url).host; }
+async function rateLimit(env,req,scope,limit,minutes=60) { const ip=req.headers.get("CF-Connecting-IP")||"unknown"; const key=await hash(scope+":"+ip); const span=minutes*60000; const start=new Date(Math.floor(Date.now()/span)*span).toISOString(); const row=await env.DB.prepare("INSERT INTO request_limits(key,window_start,hits) VALUES(?,?,1) ON CONFLICT(key,window_start) DO UPDATE SET hits=hits+1 RETURNING hits").bind(key,start).first(); return Number(row?.hits||0)<=limit; }
 async function organizer(env,req,reunionId) {
   const raw=getCookie(req,COOKIE); if(!raw) return false;
   const h=await hash(raw);
@@ -44,11 +45,14 @@ async function api(req,env,url) {
   const path=url.pathname.slice((BASE+"/api").length);
   if(req.method==="POST" && path==="/reunions"){
     if(!sameOrigin(req)) return bad("Origin check failed.",403);
+    if(!(await rateLimit(env,req,"create",5))) return bad("Too many reunion starts from this connection. Please wait before trying again.",429);
     const b=await body(req); if(!b) return bad("Please check the form.");
     const title=clean(b.title,100),name=clean(b.organizer_name,100),email=clean(b.organizer_email,180).toLowerCase(),timezone=clean(b.timezone,80);
     if(!title||!name||!/^\S+@\S+\.\S+$/.test(email)||!timezone) return bad("Add a reunion name, your name, a valid email, and a time zone.");
     const opts=Array.isArray(b.date_options)?b.date_options.slice(0,12):[];
-    if(!opts.length||opts.some(o=>!validDate(o.date)||!validTime(o.start_time)||!validTime(o.end_time)||o.end_time<=o.start_time)) return bad("Add at least one valid date and time window.");
+    if(!opts.length||opts.some(o=>!validDate(o.date)||o.date<new Date().toISOString().slice(0,10)||!validTime(o.start_time)||!validTime(o.end_time)||o.end_time<=o.start_time)) return bad("Add at least one future date with a valid time window.");
+    if(new Set(opts.map(o=>o.date+"|"+o.start_time+"|"+o.end_time)).size!==opts.length) return bad("Remove duplicate date and time windows.");
+    try { new Intl.DateTimeFormat("en-US",{timeZone:timezone}); } catch { return bad("Choose a valid time zone."); }
     const rid=id(),session=token(),stamp=now(),expires=new Date(Date.now()+60*60*24*30*1000).toISOString();
     await env.DB.prepare("INSERT INTO reunions(id,title,description,date_start,date_end,timezone,location,status,organizer_email,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(rid,title,clean(b.description,1200),opts.map(x=>x.date).sort()[0],opts.map(x=>x.date).sort().at(-1),timezone,clean(b.location,180),"planning",email,stamp,stamp).run();
     for(const o of opts) await env.DB.prepare("INSERT INTO date_options(id,reunion_id,date,start_time,end_time,timezone) VALUES(?,?,?,?,?,?)").bind(id(),rid,o.date,o.start_time,o.end_time,timezone).run();
@@ -62,6 +66,7 @@ async function api(req,env,url) {
     if(req.method==="GET"&&!action){const d=await dashboard(env,rid);return d?json(d):bad("Reunion not found.",404)}
     if(req.method==="POST"&&!sameOrigin(req)) return bad("Origin check failed.",403);
     if(req.method==="POST"&&action==="participants"){
+      if(!(await rateLimit(env,req,"add-participant",20))) return bad("Too many guest links created. Please wait before trying again.",429);
       const b=await body(req);const name=clean(b?.name,100),email=clean(b?.email,180).toLowerCase();
       if(!name||!/^\S+@\S+\.\S+$/.test(email))return bad("Add a name and valid email address.");
       const exists=await env.DB.prepare("SELECT id FROM participants WHERE reunion_id=? AND email=?").bind(rid,email).first();if(exists)return bad("That email is already on this reunion list.");
@@ -71,8 +76,10 @@ async function api(req,env,url) {
       return json({participant_id:pid,join_url:new URL(BASE+"/join/"+secret,url.origin).toString()},201);
     }
     if(req.method==="POST"&&action==="approve"){
+      if(!(await rateLimit(env,req,"approve",5))) return bad("Please wait before trying another confirmation.",429);
       const b=await body(req);const date=clean(b?.date,10),start=clean(b?.start_time,5),end=clean(b?.end_time,5),place=clean(b?.place,180);
       if(!validDate(date)||!validTime(start)||!validTime(end)||end<=start||!place)return bad("Choose a date, time, and place before confirming.");
+      const option=await env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=? AND date=? AND start_time<=? AND end_time>=?").bind(rid,date,start,end).first(); if(!option)return bad("Choose a time within one of the proposed date windows.");
       const details={date,start_time:start,end_time:end,place,calendar_invites:"not_sent"};
       await env.DB.prepare("INSERT INTO calendar_approvals(id,reunion_id,details,approved_by,approved_at,delivery_status) VALUES(?,?,?,?,?,?)").bind(id(),rid,JSON.stringify(details),auth,now(),"not_sent").run();
       await env.DB.prepare("UPDATE reunions SET status='confirmed',location=?,updated_at=? WHERE id=?").bind(place,now(),rid).run();
@@ -91,10 +98,15 @@ async function api(req,env,url) {
     }
     if(req.method==="POST"&&path.endsWith("/respond")){
       if(!sameOrigin(req))return bad("Origin check failed.",403);
+      if(!(await rateLimit(env,req,"participant-response",12))) return bad("Too many updates. Please wait before trying again.",429);
       const b=await body(req);if(!b)return bad("Please check your response.");
       const status=["interested","maybe","not_interested"].includes(b.status)?b.status:null;
       const avail=Array.isArray(b.availability)?b.availability.slice(0,24):[];
       if(!status||avail.some(a=>!validDate(a.date)||!validTime(a.start_time)||!validTime(a.end_time)||a.end_time<=a.start_time||!["available","maybe","unavailable"].includes(a.availability)))return bad("Please check your RSVP and availability.");
+      if(status==="interested"&&!avail.length)return bad("Please mark at least one date before sending an interested response.");
+      if(new Set(avail.map(a=>a.date)).size!==avail.length)return bad("Choose one availability response per proposed date.");
+      const allowed=await env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=?").bind(participant.reunion_id).all();
+      if(avail.some(a=>{const o=allowed.results.find(x=>x.date===a.date);return !o||a.start_time<o.start_time||a.end_time>o.end_time}))return bad("Availability must stay within the proposed date and time windows.");
       const suggestions=Array.isArray(b.place_suggestions)?b.place_suggestions.map(x=>clean(x,120)).filter(Boolean).slice(0,8):[];
       const stamp=now(),old=await env.DB.prepare("SELECT id FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1").bind(participant.id).first(),rid=id();
       await env.DB.prepare("INSERT INTO responses(id,reunion_id,participant_id,status,place_suggestions,note,received_at,supersedes_id) VALUES(?,?,?,?,?,?,?,?)").bind(rid,participant.reunion_id,participant.id,status,JSON.stringify(suggestions),clean(b.note,1000),stamp,old?.id||null).run();
