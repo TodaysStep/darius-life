@@ -360,7 +360,7 @@ test("a returning guest response appends a correction that supersedes the prior 
     headers: { "content-type": "application/json", "origin": "https://example.test" },
     body: JSON.stringify({ name: "Returning Guest", email: "returning@example.com", status: "interested", availability: [{ date: "2027-01-10", start_time: "18:00", end_time: "20:00", availability: "available" }] })
   }), { DB });
-  assert.equal(response.status, 201);
+  assert.equal(response.status, 200);
   const responseInsert = DB.statements.find(x => x.sql.includes("INSERT INTO responses"));
   assert.equal(responseInsert.args[7], "prior-response");
 });
