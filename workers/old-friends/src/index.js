@@ -300,12 +300,12 @@ async function api(req,env,url) {
   }
   const join=path.match(/^\/join\/([a-f0-9]{64})(?:\/respond)?$/);
   if(join){
-    const secret=join[1],participant=await env.DB.prepare("SELECT p.id,p.name,p.reunion_id,r.title,r.description,r.timezone,r.location,r.status FROM participants p JOIN reunions r ON r.id=p.reunion_id WHERE p.access_token_hash=?").bind(await hash(secret)).first();
+    const secret=join[1],participant=await env.DB.prepare("SELECT p.id,p.name,p.email,p.reunion_id,r.title,r.description,r.timezone,r.location,r.status FROM participants p JOIN reunions r ON r.id=p.reunion_id WHERE p.access_token_hash=?").bind(await hash(secret)).first();
     if(!participant)return bad("This personal invitation link is not valid.",404);
     if(req.method==="GET"){
       const [opts,prior]=await Promise.all([env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=? ORDER BY date,start_time").bind(participant.reunion_id).all(),env.DB.prepare("SELECT status,place_suggestions,note,received_at FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1").bind(participant.id).first()]);
       let response=null;if(prior){let availability=await env.DB.prepare("SELECT date,start_time,end_time,availability FROM availability WHERE response_id=(SELECT id FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1)").bind(participant.id).all();response={...prior,availability:availability.results};try{response.place_suggestions=JSON.parse(response.place_suggestions)}catch{response.place_suggestions=[]}}
-      return json({participant:{name:participant.name},reunion:{title:participant.title,description:participant.description,timezone:participant.timezone,location:participant.location,status:participant.status},date_options:opts.results,response});
+      return json({participant:{name:participant.name,email:participant.email},reunion:{title:participant.title,description:participant.description,timezone:participant.timezone,location:participant.location,status:participant.status},date_options:opts.results,response});
     }
     if(req.method==="POST"&&path.endsWith("/respond")){
       if(!sameOrigin(req))return bad("Origin check failed.",403);
@@ -327,6 +327,13 @@ async function api(req,env,url) {
     }
   }
   return bad("Not found.",404);
+}
+function participantPage(participant,options,prior,tokenValue,nonce){
+  const safe=s=>String(s??"").replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
+  const priorAvailability=prior&&prior.availability?prior.availability:[];
+  const rows=options.map((o,i)=>{const a=priorAvailability.find(x=>x.date===o.date);return '<fieldset style="border:1px solid #d8c8b6;padding:14px;margin:14px 0;background:#fffdf8"><legend>'+safe(new Date(o.date+"T12:00:00").toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"}))+'</legend><input type="hidden" name="date_'+i+'" value="'+safe(o.date)+'"><label>From <input type="time" name="start_time_'+i+'" min="'+safe(o.start_time)+'" max="'+safe(o.end_time)+'" value="'+safe(a?a.start_time:o.start_time)+'" required></label> <label>Until <input type="time" name="end_time_'+i+'" min="'+safe(o.start_time)+'" max="'+safe(o.end_time)+'" value="'+safe(a?a.end_time:o.end_time)+'" required></label><label>Availability <select name="availability_'+i+'"><option value="available" '+(a&&a.availability==="available"?'selected':'')+'>Available</option><option value="maybe" '+(a&&a.availability==="maybe"?'selected':'')+'>Maybe</option><option value="unavailable" '+(a&&a.availability==="unavailable"?'selected':'')+'>Unavailable</option></select></label></fieldset>'}).join("");
+  let suggestions=[];try{suggestions=JSON.parse(prior.place_suggestions||"[]")}catch{}
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f5eee2"><title>Your response · '+safe(participant.title)+'</title><style nonce="'+nonce+'">body{margin:0;padding:24px 16px;background:#f5eee2;color:#302823;font:18px Georgia;line-height:1.6}.shell{max-width:680px;margin:auto}.panel{background:#fffaf1;border:1px solid #d8c8b6;padding:24px}h1,h2,button,label{font-family:"Courier New",monospace}h1{font-size:32px;line-height:1.1}.lead{color:#796b60}.field{display:flex;flex-direction:column;gap:6px;margin:14px 0}label{font-size:13px}input,textarea,select{font:16px Georgia;min-height:44px;padding:8px;border:1px solid #d8c8b6;background:#fffdf8;color:#302823;max-width:100%}button{background:#773e49;color:white;border:1px solid #773e49;padding:14px 18px;min-height:48px;font-size:12px;letter-spacing:.12em}.note{font-size:13px;color:#796b60}</style></head><body><main class="shell"><p style="text-transform:uppercase;letter-spacing:.14em;color:#773e49;font:12px Courier New">Your personal response</p><h1>'+safe(participant.title)+'</h1><p class="lead">You can return to this private link whenever you need to update your response.</p><section class="panel"><form action="'+BASE+'/api/join/'+safe(tokenValue)+'/respond" method="post"><div class="field"><label for="name">Your name</label><input id="name" name="name" value="'+safe(participant.name)+'" required autocomplete="name"></div><div class="field"><label for="email">Your email (private)</label><input id="email" value="'+safe(participant.email)+'" readonly></div><h2>Possible dates</h2>'+rows+'<div class="field"><label for="status">Your response</label><select id="status" name="status"><option value="interested" '+(prior.status==="interested"?'selected':'')+'>I’d like to come</option><option value="maybe" '+(prior.status==="maybe"?'selected':'')+'>Maybe</option><option value="not_interested" '+(prior.status==="not_interested"?'selected':'')+'>I can’t make it</option></select></div><div class="field"><label for="place_suggestions">Place or activity ideas</label><textarea id="place_suggestions" name="place_suggestions">'+safe(suggestions.join("\n"))+'</textarea></div><div class="field"><label for="note">A note (optional)</label><textarea id="note" name="note">'+safe(prior.note||"")+'</textarea></div><button type="submit">UPDATE MY RESPONSE</button><p class="note">Your email and individual response are not shown to other guests. Email is self-reported and not verified.</p></form></section></main><script src="'+BASE+'/app.js" defer></script></body></html>';
 }
 function guestPage(reunion,options,publicToken,nonce){
   const safe=s=>String(s??"").replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
@@ -352,7 +359,17 @@ export default {async fetch(req,env){
     const nonce=token(18);
     return new Response(guestPage(reunion,options.results,guestRoute[1],nonce),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","x-frame-options":"DENY","content-security-policy":"default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
   }
-  if(p===BASE||p===BASE+"/"||p.startsWith(BASE+"/join/")){
+  const personalRoute=p.match(new RegExp("^"+BASE+"/join/([a-f0-9]{64})$"));
+  if(personalRoute&&req.method==="GET"){
+    const secret=personalRoute[1],participant=await env.DB.prepare("SELECT p.id,p.name,p.email,p.reunion_id,r.title,r.description,r.timezone,r.location,r.status FROM participants p JOIN reunions r ON r.id=p.reunion_id WHERE p.access_token_hash=?").bind(await hash(secret)).first();
+    if(!participant)return new Response("This personal response link is not valid.",{status:404,headers:{"cache-control":"no-store"}});
+    const [options,prior]=await Promise.all([env.DB.prepare("SELECT date,start_time,end_time FROM date_options WHERE reunion_id=? ORDER BY date,start_time").bind(participant.reunion_id).all(),env.DB.prepare("SELECT status,place_suggestions,note FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1").bind(participant.id).first()]);
+    let response=prior||{status:"interested",place_suggestions:"[]",note:""};
+    if(prior){const av=await env.DB.prepare("SELECT date,start_time,end_time,availability FROM availability WHERE response_id=(SELECT id FROM responses WHERE participant_id=? AND NOT EXISTS(SELECT 1 FROM responses newer WHERE newer.supersedes_id=responses.id) ORDER BY received_at DESC LIMIT 1)").bind(participant.id).all();response={...prior,availability:av.results};}
+    const nonce=token(18);
+    return new Response(participantPage(participant,options.results,response,secret,nonce),{headers:htmlHeaders(nonce)});
+  }
+  if(p===BASE||p===BASE+"/"){
     if(req.method!=="GET")return bad("Method not allowed.",405);
     const nonce=token(18);
     return new Response(page(nonce),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","x-frame-options":"DENY","content-security-policy":"default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
